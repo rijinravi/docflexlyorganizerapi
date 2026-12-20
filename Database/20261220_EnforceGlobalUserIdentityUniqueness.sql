@@ -56,6 +56,26 @@ IF EXISTS (
     THROW 51004, 'Some users are actively linked to multiple enterprises. Review these memberships before applying the single-enterprise rule.', 1;
 GO
 
+IF EXISTS (
+    SELECT LOWER(LTRIM(RTRIM(EmailAddress)))
+    FROM dbo.EnterPrise
+    WHERE EmailAddress IS NOT NULL AND LTRIM(RTRIM(EmailAddress)) <> ''
+    GROUP BY LOWER(LTRIM(RTRIM(EmailAddress)))
+    HAVING COUNT_BIG(*) > 1
+)
+    THROW 51006, 'Duplicate enterprise email addresses exist in EnterPrise. Resolve them before applying DocFlexly identity constraints.', 1;
+GO
+
+IF EXISTS (
+    SELECT REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LTRIM(RTRIM(CellPhone)), '+', ''), '-', ''), '(', ''), ')', ''), ' ', '')
+    FROM dbo.EnterPrise
+    WHERE CellPhone IS NOT NULL AND LTRIM(RTRIM(CellPhone)) <> ''
+    GROUP BY REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LTRIM(RTRIM(CellPhone)), '+', ''), '-', ''), '(', ''), ')', ''), ' ', '')
+    HAVING COUNT_BIG(*) > 1
+)
+    THROW 51007, 'Duplicate enterprise mobile numbers exist in EnterPrise. Resolve them before applying DocFlexly identity constraints.', 1;
+GO
+
 BEGIN TRANSACTION;
 
 IF COL_LENGTH('dbo.LoginAccount', 'NormalizedEmailAddress') IS NULL
@@ -80,6 +100,25 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_LoginAccount_MobileNum
     CREATE UNIQUE INDEX UX_LoginAccount_MobileNumber
         ON dbo.LoginAccount(mobileNumber)
         WHERE mobileNumber IS NOT NULL AND mobileNumber > 0;
+
+IF COL_LENGTH('dbo.EnterPrise', 'NormalizedEnterpriseEmail') IS NULL
+    ALTER TABLE dbo.EnterPrise
+    ADD NormalizedEnterpriseEmail AS CONVERT(nvarchar(254), LOWER(LTRIM(RTRIM(EmailAddress)))) PERSISTED;
+
+IF COL_LENGTH('dbo.EnterPrise', 'NormalizedEnterpriseCellPhone') IS NULL
+    ALTER TABLE dbo.EnterPrise
+    ADD NormalizedEnterpriseCellPhone AS CONVERT(nvarchar(32),
+        REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LTRIM(RTRIM(CellPhone)), '+', ''), '-', ''), '(', ''), ')', ''), ' ', '')) PERSISTED;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_EnterPrise_NormalizedEnterpriseEmail' AND object_id = OBJECT_ID('dbo.EnterPrise'))
+    CREATE UNIQUE INDEX UX_EnterPrise_NormalizedEnterpriseEmail
+        ON dbo.EnterPrise(NormalizedEnterpriseEmail)
+        WHERE NormalizedEnterpriseEmail IS NOT NULL AND NormalizedEnterpriseEmail <> '';
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_EnterPrise_NormalizedEnterpriseCellPhone' AND object_id = OBJECT_ID('dbo.EnterPrise'))
+    CREATE UNIQUE INDEX UX_EnterPrise_NormalizedEnterpriseCellPhone
+        ON dbo.EnterPrise(NormalizedEnterpriseCellPhone)
+        WHERE NormalizedEnterpriseCellPhone IS NOT NULL AND NormalizedEnterpriseCellPhone <> '';
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_LoginAccountEnterPrise_OneActiveEnterprisePerUser' AND object_id = OBJECT_ID('dbo.LoginAccountEnterPrise'))
     CREATE UNIQUE INDEX UX_LoginAccountEnterPrise_OneActiveEnterprisePerUser
