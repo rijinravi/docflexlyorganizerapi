@@ -271,7 +271,35 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             var sub = await _db.CustomerSubscriptions.FirstOrDefaultAsync(x => x.Id == request.SubscriptionId && x.Status == "Paid");
             if (sub == null) return BadRequest(new { message = "A verified payment is required before enterprise creation." });
             if (await _db.EnterpriseCreationRequests.AnyAsync(x => x.SubscriptionId == sub.Id)) return Conflict(new { message = "An enterprise request already exists." });
-            _db.EnterpriseCreationRequests.Add(new EnterpriseCreationRequest { SubscriptionId = sub.Id, Email = sub.Email, EnterpriseName = request.EnterpriseName.Trim(), PrimaryAddressLine1 = request.AddressLine1, PrimaryCity = request.City, PrimaryState = request.State, PrimaryZip = request.Zip, CellPhone = request.Phone, Status = "Pending", CreatedUtc = DateTime.UtcNow });
+            var requestedEmail = (sub.Email ?? string.Empty).Trim().ToLowerInvariant();
+            if (await _db.loginAccount.AnyAsync(x =>
+                (x.EmailAddress != null && x.EmailAddress.ToLower() == requestedEmail) ||
+                (x.Username != null && x.Username.ToLower() == requestedEmail)))
+                return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already registered with DocFlexly and cannot be used to create another enterprise account." });
+            if (!IsValidIndianMobile(request.Phone))
+                return BadRequest(new { code = "INVALID_MOBILE_NUMBER", message = "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9." });
+            if (!string.IsNullOrWhiteSpace(request.Zip) && !IsValidIndianPinCode(request.Zip))
+                return BadRequest(new { code = "INVALID_PIN_CODE", message = "Enter a valid 6-digit Indian PIN code." });
+            var requestedPhone = NormalizePhone(request.Phone);
+            if (await _db.EnterPrise.AnyAsync(x => x.EmailAddress != null &&
+                x.EmailAddress.Trim().ToLower() == requestedEmail))
+                return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already associated with an existing DocFlexly enterprise." });
+            if (requestedPhone != "0" && await _db.EnterPrise.AnyAsync(x =>
+                x.CellPhone != null && x.CellPhone.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == requestedPhone))
+                return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already associated with an existing DocFlexly enterprise." });
+            // LoginAccount.MobileNumber is stored as BIGINT through an EF value converter.
+            // Compare the validated digits-only value directly; SQL string Replace calls on
+            // this converted property cause EF to convert punctuation constants to Int64.
+            if (requestedPhone != "0" && await _db.loginAccount.AnyAsync(x =>
+                x.MobileNumber != null && x.MobileNumber == requestedPhone))
+                return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already registered with DocFlexly and cannot be used for another enterprise account." });
+            var duplicateRequest = await _db.EnterpriseCreationRequests.AnyAsync(x =>
+                (x.Status == "Pending" || x.Status == "Approved") &&
+                ((x.Email != null && x.Email.Trim().ToLower() == requestedEmail) ||
+                 (requestedPhone != "0" && x.CellPhone != null && x.CellPhone.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == requestedPhone)));
+            if (duplicateRequest)
+                return Conflict(new { message = "An enterprise request already exists with this email address or mobile number." });
+            _db.EnterpriseCreationRequests.Add(new EnterpriseCreationRequest { SubscriptionId = sub.Id, Email = requestedEmail, EnterpriseName = request.EnterpriseName.Trim(), PrimaryAddressLine1 = request.AddressLine1, PrimaryCity = request.City, PrimaryState = request.State, PrimaryZip = request.Zip, CellPhone = request.Phone, Status = "Pending", CreatedUtc = DateTime.UtcNow });
             sub.Status = "EnterprisePending"; await _db.SaveChangesAsync();
             return Ok(new { message = "Enterprise request submitted for administrator approval." });
         }
@@ -773,10 +801,26 @@ namespace EnterpriseContentOrganizerAPI.Controllers
         {
             if (!await IsSpecialUser()) return Forbid();
             var req = await _db.EnterpriseCreationRequests.FirstOrDefaultAsync(x => x.Id == id && x.Status == "Pending"); if (req == null) return NotFound();
-            if (await _db.loginAccount.AnyAsync(x => x.EmailAddress == req.Email || x.Username == req.Email)) return Conflict(new { message = "An account already exists for this email." });
-            var enterprise = new EnterPrise { EnterpriseName = req.EnterpriseName, EnterpriseKey = Guid.NewGuid(), PrimaryAddressLine1 = req.PrimaryAddressLine1, PrimaryCity = req.PrimaryCity, PrimaryState = req.PrimaryState, PrimaryZip = req.PrimaryZip, CellPhone = req.CellPhone, EmailAddress = req.Email, IsActive = 1, CreatedDate = DateTimeOffset.UtcNow };
+            var ownerEmail = (req.Email ?? string.Empty).Trim().ToLowerInvariant();
+            if (await _db.loginAccount.AnyAsync(x =>
+                (x.EmailAddress != null && x.EmailAddress.ToLower() == ownerEmail) ||
+                (x.Username != null && x.Username.ToLower() == ownerEmail)))
+                return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already registered with DocFlexly. One user account can belong to only one enterprise." });
+            if (!IsValidIndianMobile(req.CellPhone))
+                return Conflict(new { code = "INVALID_MOBILE_NUMBER", message = "The enterprise request has an invalid mobile number. Ask the customer to submit a valid 10-digit Indian mobile number." });
+            var ownerPhone = NormalizePhone(req.CellPhone);
+            if (await _db.EnterPrise.AnyAsync(x => x.EmailAddress != null &&
+                x.EmailAddress.Trim().ToLower() == ownerEmail))
+                return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already associated with an existing DocFlexly enterprise." });
+            if (ownerPhone != "0" && await _db.EnterPrise.AnyAsync(x =>
+                x.CellPhone != null && x.CellPhone.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == ownerPhone))
+                return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already associated with an existing DocFlexly enterprise." });
+            if (ownerPhone != "0" && await _db.loginAccount.AnyAsync(x =>
+                x.MobileNumber != null && x.MobileNumber.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == ownerPhone))
+                return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already registered with DocFlexly. Use a different number for this enterprise." });
+            var enterprise = new EnterPrise { EnterpriseName = req.EnterpriseName, EnterpriseKey = Guid.NewGuid(), PrimaryAddressLine1 = req.PrimaryAddressLine1, PrimaryCity = req.PrimaryCity, PrimaryState = req.PrimaryState, PrimaryZip = req.PrimaryZip, CellPhone = req.CellPhone, EmailAddress = ownerEmail, IsActive = 1, CreatedDate = DateTimeOffset.UtcNow };
             _db.EnterPrise.Add(enterprise); await _db.SaveChangesAsync();
-            var account = new LoginAccount { Username = req.Email, EmailAddress = req.Email, MobileNumber = NormalizePhone(req.CellPhone), IsActive = false, IsSpecialUser = false, CreatedDate = DateTimeOffset.UtcNow, Password = "!PENDING-ACTIVATION!" };
+            var account = new LoginAccount { Username = ownerEmail, EmailAddress = ownerEmail, MobileNumber = ownerPhone, IsActive = false, IsSpecialUser = false, CreatedDate = DateTimeOffset.UtcNow, Password = "!PENDING-ACTIVATION!" };
             account.Password = _hasher.HashPassword(account, Guid.NewGuid().ToString("N") + "aA1!");
             _db.loginAccount.Add(account); await _db.SaveChangesAsync();
             _db.LoginAccountEnterPrise.Add(new LoginAccountEnterPrise { LoginAccountID = account.LoginAccountID, EnterPriseID = enterprise.EnterPriseID, IsActive = true });
@@ -1143,10 +1187,12 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                     code = alreadyInThisEnterprise ? "EMAIL_ALREADY_IN_ENTERPRISE" : "EMAIL_ALREADY_REGISTERED",
                     message = alreadyInThisEnterprise
                         ? "This email is already linked to your enterprise. Check the Team members list."
-                        : "This email already has a DocFlexly account. Ask the person to use their existing account or contact support to link it."
+                        : "This email is already registered with another enterprise. A DocFlexly user account can belong to only one enterprise."
                 });
             }
 
+            if (!string.IsNullOrWhiteSpace(request.MobileNumber) && !IsValidIndianMobile(request.MobileNumber))
+                return BadRequest(new { code = "INVALID_MOBILE_NUMBER", message = "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9, or leave it blank." });
             var normalizedMobile = NormalizePhone(request.MobileNumber);
             if (!string.IsNullOrWhiteSpace(request.MobileNumber) && normalizedMobile != "0")
             {
@@ -1156,7 +1202,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                     return Conflict(new
                     {
                         code = "MOBILE_ALREADY_REGISTERED",
-                        message = "This mobile number is already linked to another DocFlexly account. Use a different number or contact support."
+                        message = "This mobile number is already registered with DocFlexly. A mobile number can belong to only one user account."
                     });
             }
 
@@ -1574,6 +1620,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             }
         }
 
+        private static bool IsValidIndianPinCode(string value)
+        {
+            var pin = (value ?? string.Empty).Trim();
+            return System.Text.RegularExpressions.Regex.IsMatch(pin, @"^[1-9][0-9]{5}$");
+        }
+        private static bool IsValidIndianMobile(string value)
+        {
+            var digits = new string((value ?? "").Where(char.IsDigit).ToArray());
+            return digits.Length == 10 && digits[0] >= '6' && digits[0] <= '9';
+        }
         private static string NormalizePhone(string value) { var digits = new string((value ?? "").Where(char.IsDigit).ToArray()); return string.IsNullOrWhiteSpace(digits) ? "0" : digits; }
         private static string CreateToken() { var bytes = new byte[32]; using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes); return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
         private static string Sha256(string value) { using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "").ToLowerInvariant(); }

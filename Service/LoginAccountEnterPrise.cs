@@ -111,6 +111,14 @@ namespace EnterpriseContentOrganizerAPI.Service
         {
             try
             {
+                if (model == null || model.LoginAccountID <= 0 || model.EnterPriseID <= 0)
+                    return false;
+
+                var existingActiveLink = await _DbContext.LoginAccountEnterPrise.AnyAsync(x =>
+                    x.LoginAccountID == model.LoginAccountID && x.IsActive == true);
+                if (existingActiveLink)
+                    return false;
+
                 LoginAccountEnterPrise data = new LoginAccountEnterPrise();
 
                 data.LoginAccountID = model.LoginAccountID;
@@ -137,6 +145,13 @@ namespace EnterpriseContentOrganizerAPI.Service
                     .FirstOrDefaultAsync(x => x.LoginAccountEnterPriseID == model.LoginAccountEnterPriseID);
 
                 if (data == null)
+                    return false;
+
+                var conflictingActiveLink = await _DbContext.LoginAccountEnterPrise.AnyAsync(x =>
+                    x.LoginAccountEnterPriseID != model.LoginAccountEnterPriseID &&
+                    x.LoginAccountID == model.LoginAccountID && x.IsActive == true &&
+                    model.IsActive == true);
+                if (conflictingActiveLink)
                     return false;
 
                 data.LoginAccountID = model.LoginAccountID;

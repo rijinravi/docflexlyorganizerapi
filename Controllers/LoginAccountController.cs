@@ -282,12 +282,31 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 if (!isAdministrator) return StatusCode(StatusCodes.Status403Forbidden,
                     new { message = "Super Admin permission is required." });
 
-                var login = await _LoginaccountService.GetLogin(model.Username);
+                model.Username = model.Username.Trim();
+                model.EmailAddress = string.IsNullOrWhiteSpace(model.EmailAddress)
+                    ? model.Username.ToLowerInvariant()
+                    : model.EmailAddress.Trim().ToLowerInvariant();
+                var emailIdentifiers = new[] { model.Username.ToLowerInvariant(), model.EmailAddress }
+                    .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToArray();
 
-                if (login != null)
+                var emailAlreadyUsed = await _DbContext.loginAccount.AnyAsync(x =>
+                    (x.Username != null && emailIdentifiers.Contains(x.Username.ToLower())) ||
+                    (x.EmailAddress != null && emailIdentifiers.Contains(x.EmailAddress.ToLower())));
+                if (emailAlreadyUsed)
+                    return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address or username is already registered with DocFlexly. Please use another email address." });
+
+                var normalizedPhone = new string((model.MobileNumber ?? string.Empty).Where(char.IsDigit).ToArray());
+                if (!string.IsNullOrWhiteSpace(model.MobileNumber) &&
+                    !(normalizedPhone.Length == 10 && normalizedPhone[0] >= '6' && normalizedPhone[0] <= '9'))
+                    return BadRequest(new { code = "INVALID_MOBILE_NUMBER", message = "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9, or leave it blank." });
+                if (!string.IsNullOrWhiteSpace(normalizedPhone) && normalizedPhone != "0" &&
+                    long.TryParse(normalizedPhone, out var phoneNumber))
                 {
-                    return StatusCode(StatusCodes.Status200OK, new[] { "Create User", "The user already exist" });
-
+                    var phoneAlreadyUsed = await _DbContext.loginAccount.AnyAsync(x =>
+                        x.MobileNumber != null && x.MobileNumber == normalizedPhone);
+                    if (phoneAlreadyUsed)
+                        return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already registered with DocFlexly. Please use another mobile number." });
+                    model.MobileNumber = phoneNumber.ToString();
                 }
 
                 var loginuser = await _LoginaccountService.CreateLoginuser(model);

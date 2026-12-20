@@ -110,7 +110,21 @@ namespace EnterpriseContentOrganizerAPI.Controllers
 
                 //}
 
+                if (model == null || model.LoginAccountID <= 0 || model.EnterPriseID <= 0)
+                    return BadRequest(new { message = "A valid user and enterprise are required." });
+
+                var accountExists = await _DbContext.loginAccount.AnyAsync(x =>
+                    x.LoginAccountID == model.LoginAccountID && x.IsActive == true);
+                if (!accountExists) return NotFound(new { message = "The user account was not found or is inactive." });
+
+                var existingEnterpriseLink = await _DbContext.LoginAccountEnterPrise.AnyAsync(x =>
+                    x.LoginAccountID == model.LoginAccountID && x.IsActive == true);
+                if (existingEnterpriseLink)
+                    return Conflict(new { code = "USER_ALREADY_ASSIGNED_TO_ENTERPRISE", message = "This user account is already assigned to an enterprise. A user cannot be linked to multiple enterprises." });
+
                 var loginuser = await _loginAccountEnterPriseService.CreateLoginAccountEnterPrise(model);
+                if (!loginuser)
+                    return Conflict(new { code = "ENTERPRISE_LINK_CONFLICT", message = "The user could not be linked. Verify that the account is not already assigned to another enterprise." });
                 return Ok(loginuser);
             }
             catch (Exception ex)
