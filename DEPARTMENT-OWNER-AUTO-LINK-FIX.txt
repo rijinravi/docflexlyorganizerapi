@@ -1,0 +1,30 @@
+DocFlexly department owner auto-link fix
+
+Problem:
+When a team member submitted a department request and Product Admin approved it,
+only the requesting member received a LoginAccountDepartment assignment. The
+primary subscriber therefore could not see the department in user-scoped department
+queries.
+
+Fix:
+The admin approval endpoint now resolves the primary subscriber by matching the
+enterprise's active/grace/expired CustomerSubscriptions.Email to LoginAccount.EmailAddress.
+On approval it grants active enterprise membership and department access to both
+the requesting team member and the primary subscriber. Existing inactive links are
+reactivated rather than duplicated. The department and document data are preserved.
+
+Existing approved departments:
+Run 20261217_LinkApprovedDepartmentsToPrimarySubscriber.sql once after taking a
+SQL Server backup. It backfills subscriber enterprise and department links for
+already-approved department requests. It is idempotent and does not delete data.
+
+After deployment:
+1. Build and deploy the API.
+2. Run the SQL backfill script once.
+3. Sign in as the primary subscriber and refresh/reopen the department list.
+4. Have a team member request another department, approve it as Product Admin,
+   and verify both the requester and subscriber can see it.
+
+Build verification:
+The .NET SDK is not available in this environment; compile in Visual Studio before
+production deployment.

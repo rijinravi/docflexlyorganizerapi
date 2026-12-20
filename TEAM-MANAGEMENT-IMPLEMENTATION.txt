@@ -1,0 +1,30 @@
+DocFlexly Team Management implementation
+
+- Primary subscriber is resolved from CustomerSubscription.Email for the selected EnterpriseId.
+- Team capacity is enforced server-side at 6 active enterprise links (owner + up to 5 invited members).
+- Team invitations create inactive LoginAccount records, enterprise membership, department assignments and a 24-hour AccountActivation token.
+- Invitees use the existing /api/subscriptions/activate-account endpoint to set their own password.
+- Owner can view team membership, update department access, resend activation and remove membership.
+- Removing a member deactivates enterprise and department links only; it does not delete the account or documents.
+- Subscription viewing, renewal order creation and scheduled downgrade cancellation are restricted to the primary subscriber.
+- Team members share the enterprise subscription and storage quota; no separate subscription or storage record is created.
+- Team API accepts Active/GracePeriod/Expired subscription states while PeriodEndUtc is within the existing seven-day grace window.
+- Product Admin retains existing global subscription and approval oversight.
+
+Database prerequisite:
+Run Database/20261217_AddLoginAccountDisplayName.sql before deploying the API.
+
+Endpoints:
+GET    /api/subscriptions/team?enterpriseId={id}
+POST   /api/subscriptions/team/invite
+PUT    /api/subscriptions/team/{memberId}/departments
+DELETE /api/subscriptions/team/{memberId}?enterpriseId={id}
+POST   /api/subscriptions/team/{memberId}/resend-activation?enterpriseId={id}
+
+Before deployment:
+1. Back up the SQL Server database.
+2. Run the included SQL script once.
+3. Deploy API and Angular source together.
+4. Build and test invitations, activation, department access, member removal, shared quota, and renewal authorization.
+
+The source archive excludes bin, obj and .vs folders. A full build/test has not been performed in this environment.

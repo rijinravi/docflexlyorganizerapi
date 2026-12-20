@@ -1,0 +1,38 @@
+Search Analytics implementation
+================================
+
+Existing dbo.DocumentSearchHistory table expected columns:
+  SearchHistoryID BIGINT IDENTITY PRIMARY KEY
+  EnterpriseID BIGINT NOT NULL
+  DepartmentID BIGINT NULL
+  UserID BIGINT NULL
+  SearchTerm NVARCHAR(500) NULL
+  SearchType VARCHAR(20) NULL
+  ResultCount INT NOT NULL
+  IsSuccessful BIT NOT NULL
+  SearchDate DATETIME2 NOT NULL
+
+Search activity recorded:
+- Global document search: Title, Content, or Both (FileContent/Search API).
+- In-document PDF voice search: PDF.
+- In-workbook Excel voice search: Excel.
+
+A cross-department global search is one event, not one event per department.
+In-document search logging validates the user's access to the source file and
+derives its enterprise/department on the server.
+
+Analytics endpoint:
+  GET /Admin/SearchAnalytics?enterpriseId={id}&days=30
+  POST /Admin/SearchAnalytics/Record
+
+Only active IsSpecialUser accounts can access analytics. Search-event recording
+is available to authenticated users but only for files they are authorized to read.
+
+Run Database/DocumentSearchHistory-Analytics-Indexes.sql once if you want the
+recommended indexes. The script does not recreate or alter the history table.
+
+Only searches made after this implementation is deployed will be recorded;
+historical events cannot be reconstructed from the current table.
+
+Search terms may contain confidential business information. Restrict analytics
+access, define retention, and protect database backups.

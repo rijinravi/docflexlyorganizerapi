@@ -1,0 +1,21 @@
+DocFlexly Customer Special User Department Management
+
+New authenticated API controller: Controllers/CustomerDepartmentManagementController.cs
+Base route: /CustomerDepartmentManagement
+
+GET    /Enterprises
+       Returns only active enterprises linked to the authenticated active IsSpecialUser account.
+GET    /Departments?enterpriseId={id}
+       Returns active departments only when the current Special User is linked to that enterprise.
+GET    /Departments/{departmentId}/Users
+       Returns active users linked to that enterprise and whether each is assigned to the department.
+POST   /Departments/{departmentId}/Users   { "userId": 123 }
+       Links an active enterprise member to the department.
+DELETE /Departments/{departmentId}/Users/{userId}
+       Deactivates that user's department assignment.
+
+Authorization is scoped server-side to the authenticated Special User's active enterprise assignments. Existing /Admin endpoints and Product Super Admin permissions are unchanged.
+
+Angular adds /department-management guarded for Special Users. The existing header action routes Special Users to Department Access and Product Super Admins to Subscription Approvals.
+
+No database schema migration is required. Build and test the API and Angular app in the target environment before deployment.

@@ -1,0 +1,27 @@
+DocFlexly Team Member Removal Update
+===================================
+
+API behavior:
+- The primary subscriber can remove a non-owner member from the selected enterprise.
+- If the member has no other active enterprise membership and does not own any subscription,
+  the member's LoginAccount row is permanently deleted.
+- LoginAccountDepartment, LoginAccountEnterPrise, and AccountActivations rows for that
+  standalone account are deleted in the same database transaction.
+- DocumentSearchHistory rows are retained, with UserID set to NULL to preserve analytics
+  without retaining a live account reference.
+- FileContent rows and their Createdby attribution are retained. No document or blob is deleted.
+- Department request history and TeamViewAsAudit records are retained as historical records.
+- If the account still belongs to another active enterprise or owns a subscription, only
+  the selected enterprise membership and its department assignments are removed. The global
+  login account is retained to avoid breaking access to another enterprise or billing.
+
+Angular behavior:
+- Replaces the native browser confirm() dialog with a branded, accessible confirmation modal.
+- Shows the target member and explains the account-deletion conditions and document-retention policy.
+- Shows a loading state while removal is being processed.
+
+Deployment:
+- No database schema migration is required.
+- Back up the database and build/test the API and Angular application before deployment.
+- Test removal with a standalone invited member and, separately, an account that belongs to
+  another enterprise. Confirm documents remain accessible to authorized users.
