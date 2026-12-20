@@ -278,6 +278,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already registered with DocFlexly and cannot be used to create another enterprise account." });
             if (!IsValidIndianMobile(request.Phone))
                 return BadRequest(new { code = "INVALID_MOBILE_NUMBER", message = "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9." });
+            if (!string.IsNullOrWhiteSpace(request.Zip) && !IsValidIndianPinCode(request.Zip))
+                return BadRequest(new { code = "INVALID_PIN_CODE", message = "Enter a valid 6-digit Indian PIN code." });
             var requestedPhone = NormalizePhone(request.Phone);
             if (await _db.EnterPrise.AnyAsync(x => x.EmailAddress != null &&
                 x.EmailAddress.Trim().ToLower() == requestedEmail))
@@ -1618,6 +1620,11 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             }
         }
 
+        private static bool IsValidIndianPinCode(string value)
+        {
+            var pin = (value ?? string.Empty).Trim();
+            return System.Text.RegularExpressions.Regex.IsMatch(pin, @"^[1-9][0-9]{5}$");
+        }
         private static bool IsValidIndianMobile(string value)
         {
             var digits = new string((value ?? "").Where(char.IsDigit).ToArray());
