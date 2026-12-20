@@ -271,7 +271,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             var sub = await _db.CustomerSubscriptions.FirstOrDefaultAsync(x => x.Id == request.SubscriptionId && x.Status == "Paid");
             if (sub == null) return BadRequest(new { message = "A verified payment is required before enterprise creation." });
             if (await _db.EnterpriseCreationRequests.AnyAsync(x => x.SubscriptionId == sub.Id)) return Conflict(new { message = "An enterprise request already exists." });
-            _db.EnterpriseCreationRequests.Add(new EnterpriseCreationRequest { SubscriptionId = sub.Id, Email = sub.Email, EnterpriseName = request.EnterpriseName.Trim(), PrimaryAddressLine1 = request.AddressLine1, PrimaryCity = request.City, PrimaryState = request.State, PrimaryZip = request.Zip, CellPhone = request.Phone, Status = "Pending", CreatedUtc = DateTime.UtcNow });
+            var requestedEmail = (sub.Email ?? string.Empty).Trim().ToLowerInvariant();
+            if (await _db.loginAccount.AnyAsync(x =>
+                (x.EmailAddress != null && x.EmailAddress.ToLower() == requestedEmail) ||
+                (x.Username != null && x.Username.ToLower() == requestedEmail)))
+                return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already registered with DocFlexly and cannot be used to create another enterprise account." });
+            var requestedPhone = NormalizePhone(request.Phone);
+            if (requestedPhone != "0" && await _db.loginAccount.AnyAsync(x =>
+                x.MobileNumber != null && x.MobileNumber == requestedPhone))
+                return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already registered with DocFlexly and cannot be used for another enterprise account." });
+            _db.EnterpriseCreationRequests.Add(new EnterpriseCreationRequest { SubscriptionId = sub.Id, Email = requestedEmail, EnterpriseName = request.EnterpriseName.Trim(), PrimaryAddressLine1 = request.AddressLine1, PrimaryCity = request.City, PrimaryState = request.State, PrimaryZip = request.Zip, CellPhone = request.Phone, Status = "Pending", CreatedUtc = DateTime.UtcNow });
             sub.Status = "EnterprisePending"; await _db.SaveChangesAsync();
             return Ok(new { message = "Enterprise request submitted for administrator approval." });
         }
@@ -773,10 +782,18 @@ namespace EnterpriseContentOrganizerAPI.Controllers
         {
             if (!await IsSpecialUser()) return Forbid();
             var req = await _db.EnterpriseCreationRequests.FirstOrDefaultAsync(x => x.Id == id && x.Status == "Pending"); if (req == null) return NotFound();
-            if (await _db.loginAccount.AnyAsync(x => x.EmailAddress == req.Email || x.Username == req.Email)) return Conflict(new { message = "An account already exists for this email." });
-            var enterprise = new EnterPrise { EnterpriseName = req.EnterpriseName, EnterpriseKey = Guid.NewGuid(), PrimaryAddressLine1 = req.PrimaryAddressLine1, PrimaryCity = req.PrimaryCity, PrimaryState = req.PrimaryState, PrimaryZip = req.PrimaryZip, CellPhone = req.CellPhone, EmailAddress = req.Email, IsActive = 1, CreatedDate = DateTimeOffset.UtcNow };
+            var ownerEmail = (req.Email ?? string.Empty).Trim().ToLowerInvariant();
+            if (await _db.loginAccount.AnyAsync(x =>
+                (x.EmailAddress != null && x.EmailAddress.ToLower() == ownerEmail) ||
+                (x.Username != null && x.Username.ToLower() == ownerEmail)))
+                return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already registered with DocFlexly. One user account can belong to only one enterprise." });
+            var ownerPhone = NormalizePhone(req.CellPhone);
+            if (ownerPhone != "0" && await _db.loginAccount.AnyAsync(x =>
+                x.MobileNumber != null && x.MobileNumber == ownerPhone))
+                return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already registered with DocFlexly. Use a different number for this enterprise." });
+            var enterprise = new EnterPrise { EnterpriseName = req.EnterpriseName, EnterpriseKey = Guid.NewGuid(), PrimaryAddressLine1 = req.PrimaryAddressLine1, PrimaryCity = req.PrimaryCity, PrimaryState = req.PrimaryState, PrimaryZip = req.PrimaryZip, CellPhone = req.CellPhone, EmailAddress = ownerEmail, IsActive = 1, CreatedDate = DateTimeOffset.UtcNow };
             _db.EnterPrise.Add(enterprise); await _db.SaveChangesAsync();
-            var account = new LoginAccount { Username = req.Email, EmailAddress = req.Email, MobileNumber = NormalizePhone(req.CellPhone), IsActive = false, IsSpecialUser = false, CreatedDate = DateTimeOffset.UtcNow, Password = "!PENDING-ACTIVATION!" };
+            var account = new LoginAccount { Username = ownerEmail, EmailAddress = ownerEmail, MobileNumber = ownerPhone, IsActive = false, IsSpecialUser = false, CreatedDate = DateTimeOffset.UtcNow, Password = "!PENDING-ACTIVATION!" };
             account.Password = _hasher.HashPassword(account, Guid.NewGuid().ToString("N") + "aA1!");
             _db.loginAccount.Add(account); await _db.SaveChangesAsync();
             _db.LoginAccountEnterPrise.Add(new LoginAccountEnterPrise { LoginAccountID = account.LoginAccountID, EnterPriseID = enterprise.EnterPriseID, IsActive = true });
