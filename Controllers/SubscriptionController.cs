@@ -1186,6 +1186,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 });
             }
 
+            if (!string.IsNullOrWhiteSpace(request.MobileNumber) && !IsValidIndianMobile(request.MobileNumber))
+                return BadRequest(new { code = "INVALID_MOBILE_NUMBER", message = "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9, or leave it blank." });
             var normalizedMobile = NormalizePhone(request.MobileNumber);
             if (!string.IsNullOrWhiteSpace(request.MobileNumber) && normalizedMobile != "0")
             {
