@@ -296,6 +296,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                     return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address or username is already registered with DocFlexly. Please use another email address." });
 
                 var normalizedPhone = new string((model.MobileNumber ?? string.Empty).Where(char.IsDigit).ToArray());
+                if (!string.IsNullOrWhiteSpace(model.MobileNumber) &&
+                    !(normalizedPhone.Length == 10 && normalizedPhone[0] >= '6' && normalizedPhone[0] <= '9'))
+                    return BadRequest(new { code = "INVALID_MOBILE_NUMBER", message = "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9, or leave it blank." });
                 if (!string.IsNullOrWhiteSpace(normalizedPhone) && normalizedPhone != "0" &&
                     long.TryParse(normalizedPhone, out var phoneNumber))
                 {
