@@ -281,15 +281,15 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 x.EmailAddress.Trim().ToLower() == requestedEmail))
                 return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already associated with an existing DocFlexly enterprise." });
             if (requestedPhone != "0" && await _db.EnterPrise.AnyAsync(x =>
-                x.CellPhone != null && NormalizePhone(x.CellPhone) == requestedPhone))
+                x.CellPhone != null && x.CellPhone.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == requestedPhone))
                 return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already associated with an existing DocFlexly enterprise." });
             if (requestedPhone != "0" && await _db.loginAccount.AnyAsync(x =>
-                x.MobileNumber != null && NormalizePhone(x.MobileNumber) == requestedPhone))
+                x.MobileNumber != null && x.MobileNumber.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == requestedPhone))
                 return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already registered with DocFlexly and cannot be used for another enterprise account." });
             var duplicateRequest = await _db.EnterpriseCreationRequests.AnyAsync(x =>
                 (x.Status == "Pending" || x.Status == "Approved") &&
                 ((x.Email != null && x.Email.Trim().ToLower() == requestedEmail) ||
-                 (requestedPhone != "0" && x.CellPhone != null && NormalizePhone(x.CellPhone) == requestedPhone)));
+                 (requestedPhone != "0" && x.CellPhone != null && x.CellPhone.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == requestedPhone)));
             if (duplicateRequest)
                 return Conflict(new { message = "An enterprise request already exists with this email address or mobile number." });
             _db.EnterpriseCreationRequests.Add(new EnterpriseCreationRequest { SubscriptionId = sub.Id, Email = requestedEmail, EnterpriseName = request.EnterpriseName.Trim(), PrimaryAddressLine1 = request.AddressLine1, PrimaryCity = request.City, PrimaryState = request.State, PrimaryZip = request.Zip, CellPhone = request.Phone, Status = "Pending", CreatedUtc = DateTime.UtcNow });
@@ -804,10 +804,10 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 x.EmailAddress.Trim().ToLower() == ownerEmail))
                 return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already associated with an existing DocFlexly enterprise." });
             if (ownerPhone != "0" && await _db.EnterPrise.AnyAsync(x =>
-                x.CellPhone != null && NormalizePhone(x.CellPhone) == ownerPhone))
+                x.CellPhone != null && x.CellPhone.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == ownerPhone))
                 return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already associated with an existing DocFlexly enterprise." });
             if (ownerPhone != "0" && await _db.loginAccount.AnyAsync(x =>
-                x.MobileNumber != null && NormalizePhone(x.MobileNumber) == ownerPhone))
+                x.MobileNumber != null && x.MobileNumber.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == ownerPhone))
                 return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already registered with DocFlexly. Use a different number for this enterprise." });
             var enterprise = new EnterPrise { EnterpriseName = req.EnterpriseName, EnterpriseKey = Guid.NewGuid(), PrimaryAddressLine1 = req.PrimaryAddressLine1, PrimaryCity = req.PrimaryCity, PrimaryState = req.PrimaryState, PrimaryZip = req.PrimaryZip, CellPhone = req.CellPhone, EmailAddress = ownerEmail, IsActive = 1, CreatedDate = DateTimeOffset.UtcNow };
             _db.EnterPrise.Add(enterprise); await _db.SaveChangesAsync();
