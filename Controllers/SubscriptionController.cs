@@ -1160,7 +1160,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                     code = alreadyInThisEnterprise ? "EMAIL_ALREADY_IN_ENTERPRISE" : "EMAIL_ALREADY_REGISTERED",
                     message = alreadyInThisEnterprise
                         ? "This email is already linked to your enterprise. Check the Team members list."
-                        : "This email already has a DocFlexly account. Ask the person to use their existing account or contact support to link it."
+                        : "This email is already registered with another enterprise. A DocFlexly user account can belong to only one enterprise."
                 });
             }
 
@@ -1173,7 +1173,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                     return Conflict(new
                     {
                         code = "MOBILE_ALREADY_REGISTERED",
-                        message = "This mobile number is already linked to another DocFlexly account. Use a different number or contact support."
+                        message = "This mobile number is already registered with DocFlexly. A mobile number can belong to only one user account."
                     });
             }
 
