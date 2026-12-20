@@ -29,6 +29,14 @@ IF EXISTS (
 GO
 
 IF EXISTS (
+    SELECT 1 FROM dbo.LoginAccount
+    WHERE (EmailAddress IS NOT NULL AND LEN(LTRIM(RTRIM(EmailAddress))) > 254)
+       OR (Username IS NOT NULL AND LEN(LTRIM(RTRIM(Username))) > 254)
+)
+    THROW 51005, 'An email address or username exceeds 254 characters. Review these values before applying the normalized identity indexes.', 1;
+GO
+
+IF EXISTS (
     SELECT mobileNumber
     FROM dbo.LoginAccount
     WHERE mobileNumber IS NOT NULL AND mobileNumber > 0
@@ -52,11 +60,11 @@ BEGIN TRANSACTION;
 
 IF COL_LENGTH('dbo.LoginAccount', 'NormalizedEmailAddress') IS NULL
     ALTER TABLE dbo.LoginAccount
-    ADD NormalizedEmailAddress AS LOWER(LTRIM(RTRIM(EmailAddress))) PERSISTED;
+    ADD NormalizedEmailAddress AS CONVERT(nvarchar(254), LOWER(LTRIM(RTRIM(EmailAddress)))) PERSISTED;
 
 IF COL_LENGTH('dbo.LoginAccount', 'NormalizedUsername') IS NULL
     ALTER TABLE dbo.LoginAccount
-    ADD NormalizedUsername AS LOWER(LTRIM(RTRIM(Username))) PERSISTED;
+    ADD NormalizedUsername AS CONVERT(nvarchar(254), LOWER(LTRIM(RTRIM(Username)))) PERSISTED;
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_LoginAccount_NormalizedEmailAddress' AND object_id = OBJECT_ID('dbo.LoginAccount'))
     CREATE UNIQUE INDEX UX_LoginAccount_NormalizedEmailAddress
