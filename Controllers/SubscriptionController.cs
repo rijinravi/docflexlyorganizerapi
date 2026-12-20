@@ -276,6 +276,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 (x.EmailAddress != null && x.EmailAddress.ToLower() == requestedEmail) ||
                 (x.Username != null && x.Username.ToLower() == requestedEmail)))
                 return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already registered with DocFlexly and cannot be used to create another enterprise account." });
+            if (!IsValidIndianMobile(request.Phone))
+                return BadRequest(new { code = "INVALID_MOBILE_NUMBER", message = "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9." });
             var requestedPhone = NormalizePhone(request.Phone);
             if (await _db.EnterPrise.AnyAsync(x => x.EmailAddress != null &&
                 x.EmailAddress.Trim().ToLower() == requestedEmail))
@@ -799,6 +801,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 (x.EmailAddress != null && x.EmailAddress.ToLower() == ownerEmail) ||
                 (x.Username != null && x.Username.ToLower() == ownerEmail)))
                 return Conflict(new { code = "EMAIL_ALREADY_REGISTERED", message = "This email address is already registered with DocFlexly. One user account can belong to only one enterprise." });
+            if (!IsValidIndianMobile(req.CellPhone))
+                return Conflict(new { code = "INVALID_MOBILE_NUMBER", message = "The enterprise request has an invalid mobile number. Ask the customer to submit a valid 10-digit Indian mobile number." });
             var ownerPhone = NormalizePhone(req.CellPhone);
             if (await _db.EnterPrise.AnyAsync(x => x.EmailAddress != null &&
                 x.EmailAddress.Trim().ToLower() == ownerEmail))
@@ -1609,6 +1613,11 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             }
         }
 
+        private static bool IsValidIndianMobile(string value)
+        {
+            var digits = new string((value ?? "").Where(char.IsDigit).ToArray());
+            return digits.Length == 10 && digits[0] >= '6' && digits[0] <= '9';
+        }
         private static string NormalizePhone(string value) { var digits = new string((value ?? "").Where(char.IsDigit).ToArray()); return string.IsNullOrWhiteSpace(digits) ? "0" : digits; }
         private static string CreateToken() { var bytes = new byte[32]; using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes); return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
         private static string Sha256(string value) { using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "").ToLowerInvariant(); }
