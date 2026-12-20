@@ -1,0 +1,22 @@
+# Build output
+**/bin/
+**/obj/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Sensitive configuration
+appsettings.Development.json
+appsettings.Production.json
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+
+# Publish output
+publish/
