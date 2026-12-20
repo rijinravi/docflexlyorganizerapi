@@ -285,8 +285,11 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (requestedPhone != "0" && await _db.EnterPrise.AnyAsync(x =>
                 x.CellPhone != null && x.CellPhone.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == requestedPhone))
                 return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already associated with an existing DocFlexly enterprise." });
+            // LoginAccount.MobileNumber is stored as BIGINT through an EF value converter.
+            // Compare the validated digits-only value directly; SQL string Replace calls on
+            // this converted property cause EF to convert punctuation constants to Int64.
             if (requestedPhone != "0" && await _db.loginAccount.AnyAsync(x =>
-                x.MobileNumber != null && x.MobileNumber.Replace("+", "").Replace("-", "").Replace("(", "").Replace(")", "").Replace(" ", "").Replace(".", "") == requestedPhone))
+                x.MobileNumber != null && x.MobileNumber == requestedPhone))
                 return Conflict(new { code = "MOBILE_ALREADY_REGISTERED", message = "This mobile number is already registered with DocFlexly and cannot be used for another enterprise account." });
             var duplicateRequest = await _db.EnterpriseCreationRequests.AnyAsync(x =>
                 (x.Status == "Pending" || x.Status == "Approved") &&
