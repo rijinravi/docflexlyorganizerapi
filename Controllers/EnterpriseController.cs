@@ -154,6 +154,14 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             {
                 if (!await IsSuperAdmin()) return Forbid();
                 if (model == null) return BadRequest("Enterprise details are required.");
+                model.EnterpriseName = model.EnterpriseName.Trim();
+                model.EmailAddress = string.IsNullOrWhiteSpace(model.EmailAddress) ? null : model.EmailAddress.Trim();
+                if (!string.IsNullOrWhiteSpace(model.EmailAddress) &&
+                    await _DbContext.EnterPrise.AnyAsync(x => x.EmailAddress != null &&
+                        x.EmailAddress.Trim().ToLower() == model.EmailAddress.ToLower() &&
+                        x.EnterpriseName.Trim().ToLower() == model.EnterpriseName.ToLower()))
+                    return Conflict(new { code = "DUPLICATE_ENTERPRISE_NAME", message = "An enterprise with this name already exists for this customer." });
+
                 var existing = await _enterpriseService.GetEnterPriseData(model.EnterPriseID);
                 if (existing != null)
                     return StatusCode(StatusCodes.Status200OK, new[] { "CreateEnterPrise", "The enterprise already exists" });
