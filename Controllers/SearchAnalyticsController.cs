@@ -21,13 +21,13 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             _db = db;
         }
 
-        private async Task<bool> IsSpecialUser()
+        private async Task<EnterpriseContentOrganizerAPI.Models.LoginAccount> GetCurrentAccount()
         {
             var username = User.FindFirst(ClaimTypes.Name)?.Value ?? User.Identity?.Name;
-            if (string.IsNullOrWhiteSpace(username)) return false;
+            if (string.IsNullOrWhiteSpace(username)) return null;
 
-            return await _db.loginAccount.AnyAsync(x =>
-                x.Username == username && x.IsActive == true && x.IsSpecialUser == true);
+            return await _db.loginAccount.FirstOrDefaultAsync(x =>
+                x.Username == username && x.IsActive == true);
         }
 
         [HttpPost("Record")]
@@ -82,11 +82,25 @@ namespace EnterpriseContentOrganizerAPI.Controllers
         [HttpGet]
         public async Task<IActionResult> Get([FromQuery] long enterpriseId, [FromQuery] int days = 30)
         {
-            if (!await IsSpecialUser())
-                return StatusCode(403, new { message = "Special user permission is required." });
+            var account = await GetCurrentAccount();
+            if (account == null) return Unauthorized();
+
+            // Special users may view analytics only for an enterprise they belong to.
+            // Product Super Admins retain their platform-wide administrative access.
+            if (account.IsSuperAdmin != true && account.IsSpecialUser != true)
+                return Forbid();
 
             if (enterpriseId <= 0)
                 return BadRequest(new { message = "A valid enterpriseId is required." });
+
+            if (account.IsSuperAdmin != true)
+            {
+                var isLinked = await _db.LoginAccountEnterPrise.AnyAsync(x =>
+                    x.LoginAccountID == account.LoginAccountID &&
+                    x.EnterPriseID == enterpriseId &&
+                    x.IsActive == true);
+                if (!isLinked) return Forbid();
+            }
 
             days = days == 7 || days == 30 || days == 90 ? days : 30;
             var fromDate = DateTime.UtcNow.Date.AddDays(-days + 1);
