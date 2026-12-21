@@ -30,6 +30,11 @@ GO
 
 BEGIN TRANSACTION;
 
+IF COL_LENGTH('dbo.EnterPrise', 'NormalizedEnterpriseEmail') IS NULL
+    ALTER TABLE dbo.EnterPrise
+    ADD NormalizedEnterpriseEmail AS
+        CONVERT(nvarchar(254), LOWER(LTRIM(RTRIM(EmailAddress)))) PERSISTED;
+
 IF COL_LENGTH('dbo.EnterPrise', 'NormalizedEnterpriseName') IS NULL
     ALTER TABLE dbo.EnterPrise
     ADD NormalizedEnterpriseName AS
