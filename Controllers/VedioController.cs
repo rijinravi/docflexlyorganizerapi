@@ -6,7 +6,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using System;
+using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 
 namespace EnterpriseContentOrganizerAPI.Controllers
 {
@@ -30,6 +33,26 @@ namespace EnterpriseContentOrganizerAPI.Controllers
         {
             try
             {
+                var username = User.FindFirst(ClaimTypes.Name)?.Value ?? User.Identity?.Name;
+                if (string.IsNullOrWhiteSpace(username)) return Unauthorized();
+
+                var account = await _DbContext.loginAccount
+                    .FirstOrDefaultAsync(x => x.Username == username && x.IsActive == true);
+                if (account == null) return Unauthorized();
+
+                var enterpriseIsActive = await _DbContext.EnterPrise
+                    .AnyAsync(x => x.EnterPriseID == EnterpriseID && x.IsActive == 1);
+                if (!enterpriseIsActive) return NotFound();
+
+                if (account.IsSuperAdmin != true)
+                {
+                    var isLinked = await _DbContext.LoginAccountEnterPrise.AnyAsync(x =>
+                        x.LoginAccountID == account.LoginAccountID &&
+                        x.EnterPriseID == EnterpriseID &&
+                        x.IsActive == true);
+                    if (!isLinked) return Forbid();
+                }
+
                 var department = await _vedioService.GetMeetings(EnterpriseID);
                 return Ok(department);
             }
