@@ -272,6 +272,21 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (sub == null) return BadRequest(new { message = "A verified payment is required before enterprise creation." });
             if (await _db.EnterpriseCreationRequests.AnyAsync(x => x.SubscriptionId == sub.Id)) return Conflict(new { message = "An enterprise request already exists." });
             var requestedEmail = (sub.Email ?? string.Empty).Trim().ToLowerInvariant();
+            var normalizedEnterpriseName = request.EnterpriseName.Trim().ToLowerInvariant();
+            var duplicateEnterpriseName = await _db.EnterPrise.AnyAsync(x =>
+                x.EmailAddress != null &&
+                x.EmailAddress.Trim().ToLower() == requestedEmail &&
+                x.EnterpriseName.Trim().ToLower() == normalizedEnterpriseName);
+            if (duplicateEnterpriseName)
+                return Conflict(new { code = "DUPLICATE_ENTERPRISE_NAME", message = "An enterprise with this name already exists for this customer." });
+
+            var duplicatePendingName = await _db.EnterpriseCreationRequests.AnyAsync(x =>
+                (x.Status == "Pending" || x.Status == "Approved") &&
+                x.Email != null && x.Email.Trim().ToLower() == requestedEmail &&
+                x.EnterpriseName.Trim().ToLower() == normalizedEnterpriseName);
+            if (duplicatePendingName)
+                return Conflict(new { code = "DUPLICATE_ENTERPRISE_NAME", message = "An enterprise request with this name already exists for this customer." });
+
             if (await _db.loginAccount.AnyAsync(x =>
                 (x.EmailAddress != null && x.EmailAddress.ToLower() == requestedEmail) ||
                 (x.Username != null && x.Username.ToLower() == requestedEmail)))
