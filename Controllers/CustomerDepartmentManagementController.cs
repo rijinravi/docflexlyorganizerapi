@@ -473,6 +473,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             var department = await _db.Department.FirstOrDefaultAsync(x => x.DepartmenId == departmentId);
             if (department == null) return NotFound(new { message = "Department not found." });
             if (!await IsLinkedToEnterprise(account.LoginAccountID, department.EnterpriseId)) return Forbid();
+            if (!await IsPrimarySubscriberForEnterprise(account, department.EnterpriseId))
+                return StatusCode(403, new { message = "Only the primary enterprise subscriber can update department settings." });
 
             var normalized = name.ToLower();
             var duplicate = await _db.Department.AnyAsync(x => x.EnterpriseId == department.EnterpriseId
@@ -498,6 +500,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             var department = await _db.Department.FirstOrDefaultAsync(x => x.DepartmenId == departmentId && x.Isactive == true);
             if (department == null) return NotFound(new { message = "Department not found." });
             if (!await IsLinkedToEnterprise(account.LoginAccountID, department.EnterpriseId)) return Forbid();
+            if (!await IsPrimarySubscriberForEnterprise(account, department.EnterpriseId))
+                return StatusCode(403, new { message = "Only the primary enterprise subscriber can manage department membership." });
             var enterpriseUser = await _db.LoginAccountEnterPrise.FirstOrDefaultAsync(x => x.LoginAccountID == input.UserId && x.EnterPriseID == department.EnterpriseId && x.IsActive == true);
             var userExists = await _db.loginAccount.AnyAsync(x => x.LoginAccountID == input.UserId && x.IsActive == true);
             if (enterpriseUser == null || !userExists) return BadRequest(new { message = "Only active users linked to your enterprise can be assigned to its departments." });
@@ -516,6 +520,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             var department = await _db.Department.FirstOrDefaultAsync(x => x.DepartmenId == departmentId && x.Isactive == true);
             if (department == null) return NotFound();
             if (!await IsLinkedToEnterprise(account.LoginAccountID, department.EnterpriseId)) return Forbid();
+            if (!await IsPrimarySubscriberForEnterprise(account, department.EnterpriseId))
+                return StatusCode(403, new { message = "Only the primary enterprise subscriber can manage department membership." });
             var assignment = await _db.LoginAccountDepartment.FirstOrDefaultAsync(x => x.DepartmentID == departmentId && x.LoginAccountID == userId);
             if (assignment == null) return NotFound();
             assignment.IsActive = false;

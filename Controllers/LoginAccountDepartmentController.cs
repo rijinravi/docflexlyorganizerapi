@@ -57,11 +57,30 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 .Select(d => (long?)d.EnterpriseId).FirstOrDefaultAsync();
             if (!enterpriseId.HasValue) return false;
 
+            var caller = await _DbContext.loginAccount.FirstOrDefaultAsync(x =>
+                x.LoginAccountID == callerId.Value && x.IsActive == true);
+            if (caller == null) return false;
+
             var callerLinked = await _DbContext.LoginAccountEnterPrise.AnyAsync(a =>
                 a.LoginAccountID == callerId.Value && a.EnterPriseID == enterpriseId.Value && a.IsActive == true);
             var targetLinked = await _DbContext.LoginAccountEnterPrise.AnyAsync(a =>
                 a.LoginAccountID == targetUserId && a.EnterPriseID == enterpriseId.Value && a.IsActive == true);
-            return callerLinked && targetLinked;
+            if (!callerLinked || !targetLinked) return false;
+
+            // Enterprise membership alone must not grant the ability to change
+            // another user's department access. Only the primary subscriber may do so.
+            var subscription = await _DbContext.CustomerSubscriptions.AsNoTracking()
+                .Where(x => x.EnterpriseId == enterpriseId.Value &&
+                    (x.Status == "Active" || x.Status == "GracePeriod" || x.Status == "Expired"))
+                .OrderByDescending(x => x.PeriodEndUtc)
+                .ThenByDescending(x => x.Id)
+                .FirstOrDefaultAsync();
+            if (subscription == null || string.IsNullOrWhiteSpace(subscription.Email)) return false;
+
+            var ownerEmail = subscription.Email.Trim();
+            var callerEmail = (caller.EmailAddress ?? caller.Username ?? string.Empty).Trim();
+            return string.Equals(ownerEmail, callerEmail, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ownerEmail, (caller.Username ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
         [Authorize]

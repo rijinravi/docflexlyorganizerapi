@@ -245,6 +245,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
         {
             try
             {
+                var username = User.FindFirst(ClaimTypes.Name)?.Value ?? User.Identity?.Name;
+                if (string.IsNullOrWhiteSpace(username)) return Unauthorized();
+
+                var currentAccount = await _DbContext.loginAccount.FirstOrDefaultAsync(x =>
+                    x.Username == username && x.IsActive == true);
+                if (currentAccount == null) return Unauthorized();
+
+                if (currentAccount.LoginAccountID != loginId && currentAccount.IsSuperAdmin != true)
+                    return Forbid();
+
                 var login = await _LoginaccountService.Getlogindata(loginId);
                 if (login == null) return NotFound();
                 return Ok(new {
