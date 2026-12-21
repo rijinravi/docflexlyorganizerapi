@@ -117,6 +117,12 @@ namespace EnterpriseContentOrganizerAPI.Controllers
 
             model.EnterPriseID = 0;
             model.EnterpriseName = model.EnterpriseName.Trim();
+            model.EmailAddress = string.IsNullOrWhiteSpace(model.EmailAddress) ? null : model.EmailAddress.Trim();
+            if (!string.IsNullOrWhiteSpace(model.EmailAddress) &&
+                await _db.EnterPrise.AnyAsync(x => x.EmailAddress != null &&
+                    x.EmailAddress.Trim().ToLower() == model.EmailAddress.ToLower() &&
+                    x.EnterpriseName.Trim().ToLower() == model.EnterpriseName.ToLower()))
+                return Conflict(new { code = "DUPLICATE_ENTERPRISE_NAME", message = "An enterprise with this name already exists for this customer." });
             model.EnterpriseKey = model.EnterpriseKey ?? Guid.NewGuid();
             model.IsActive = 1;
             model.CreatedDate = DateTimeOffset.UtcNow;
@@ -136,6 +142,15 @@ namespace EnterpriseContentOrganizerAPI.Controllers
 
             var entity = await _db.EnterPrise.FirstOrDefaultAsync(x => x.EnterPriseID == id);
             if (entity == null) return NotFound();
+
+            var normalizedName = model.EnterpriseName.Trim().ToLower();
+            var ownerEmail = string.IsNullOrWhiteSpace(model.EmailAddress) ? entity.EmailAddress : model.EmailAddress.Trim();
+            if (!string.IsNullOrWhiteSpace(ownerEmail) &&
+                await _db.EnterPrise.AnyAsync(x => x.EnterPriseID != id &&
+                    x.EmailAddress != null &&
+                    x.EmailAddress.Trim().ToLower() == ownerEmail.ToLower() &&
+                    x.EnterpriseName.Trim().ToLower() == normalizedName))
+                return Conflict(new { code = "DUPLICATE_ENTERPRISE_NAME", message = "An enterprise with this name already exists for this customer." });
 
             entity.EnterpriseName = model.EnterpriseName.Trim();
             entity.PrimaryAddressLine1 = model.PrimaryAddressLine1;
