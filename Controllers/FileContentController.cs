@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -579,6 +580,201 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (!await CanAccessFile(userId.Value, fileContentId)) return Forbid();
 
             return Ok(await _fileService.GetFileContentNotes(fileContentId));
+        }
+
+        // Replaces the binary of an existing PDF only after the caller confirms in the UI.
+        // A new blob key is written first so a failed upload or DB update never destroys the current document.
+        [HttpPost]
+        [Route("FileContent/ReplacePdf/{fileContentId:long}")]
+        [RequestSizeLimit(104857600)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 104857600)]
+        public async Task<IActionResult> ReplacePdf(long fileContentId, [FromForm] Microsoft.AspNetCore.Http.IFormFile file)
+        {
+            const long maxBytes = 100L * 1024L * 1024L;
+            if (file == null || file.Length == 0)
+                return BadRequest(new { message = "The edited PDF is empty." });
+            if (file.Length > maxBytes)
+                return StatusCode(413, new { message = "The edited PDF cannot exceed 100 MB." });
+
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+            if (!await CanAccessFile(userId.Value, fileContentId)) return Forbid();
+
+            var record = await _db.FileContent.FirstOrDefaultAsync(x =>
+                x.FileContentID == fileContentId && x.IsDeleted == 0);
+            if (record == null) return NotFound(new { message = "Document not found." });
+            if (!string.Equals(Path.GetExtension(record.FilePath), ".pdf", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(new { message = "Only PDF documents can be replaced through the PDF editor." });
+
+            var enterpriseId = await _db.Department
+                .Where(d => d.DepartmenId == record.DepartmentId && d.Isactive == true)
+                .Select(d => (long?)d.EnterpriseId).FirstOrDefaultAsync();
+            if (!enterpriseId.HasValue) return Forbid();
+            var blocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
+            if (blocked != null) return blocked;
+
+            // Validate the uploaded content before storing it. The size limit bounds memory use.
+            byte[] pdfBytes;
+            using (var buffer = new MemoryStream())
+            {
+                await file.CopyToAsync(buffer);
+                pdfBytes = buffer.ToArray();
+            }
+            try
+            {
+                using (var validationStream = new MemoryStream(pdfBytes, false))
+                using (var reader = new PdfReader(validationStream))
+                using (var pdf = new PdfDocument(reader))
+                {
+                    if (pdf.GetNumberOfPages() < 1)
+                        return BadRequest(new { message = "The uploaded PDF contains no pages." });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Rejected invalid edited PDF for document {FileContentId}.", fileContentId);
+                return BadRequest(new { message = "The edited file is not a valid readable PDF." });
+            }
+
+            var oldStorageKey = record.StorageKey;
+            var newStorageKey = "enterprise-" + enterpriseId.Value + "/department-" +
+                record.DepartmentId + "/" + Guid.NewGuid().ToString("N") + ".pdf";
+            try
+            {
+                using (var uploadStream = new MemoryStream(pdfBytes, false))
+                    await _storage.UploadAsync(uploadStream, newStorageKey, "application/pdf");
+
+                record.StorageKey = newStorageKey;
+                record.FileContentData = null;
+                record.FileSize = pdfBytes.LongLength.ToString();
+                record.FilePageCount = null;
+                await _db.SaveChangesAsync();
+            }
+            catch (Exception ex)
+            {
+                try { await _storage.DeleteAsync(newStorageKey); } catch { /* retain original document */ }
+                _logger.LogError(ex, "Failed to replace PDF document {FileContentId}.", fileContentId);
+                return StatusCode(500, new { message = "The edited PDF could not be saved. The existing document was retained." });
+            }
+
+            // The database now points at the replacement. Remove the old blob only after commit.
+            if (!string.IsNullOrWhiteSpace(oldStorageKey) && !string.Equals(oldStorageKey, newStorageKey, StringComparison.Ordinal))
+            {
+                try { await _storage.DeleteAsync(oldStorageKey); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Old PDF blob cleanup failed for document {FileContentId}.", fileContentId); }
+            }
+
+            _documentIndexQueue.Enqueue(fileContentId);
+            return Ok(new
+            {
+                Success = true,
+                FileContentID = record.FileContentID,
+                FileTitle = record.FileTitle,
+                FileSize = record.FileSize,
+                Message = "The existing PDF document was replaced successfully."
+            });
+        }
+
+        // Replaces an existing Excel workbook after explicit confirmation in the client.
+        // The new blob is written first; the current document remains available if validation or persistence fails.
+        [HttpPost]
+        [Route("FileContent/ReplaceExcel/{fileContentId:long}")]
+        [RequestSizeLimit(104857600)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 104857600)]
+        public async Task<IActionResult> ReplaceExcel(long fileContentId, [FromForm] Microsoft.AspNetCore.Http.IFormFile file)
+        {
+            const long maxBytes = 100L * 1024L * 1024L;
+            if (file == null || file.Length == 0)
+                return BadRequest(new { message = "The edited Excel workbook is empty." });
+            if (file.Length > maxBytes)
+                return StatusCode(413, new { message = "The edited workbook cannot exceed 100 MB." });
+
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+            if (!await CanAccessFile(userId.Value, fileContentId)) return Forbid();
+
+            var record = await _db.FileContent.FirstOrDefaultAsync(x =>
+                x.FileContentID == fileContentId && x.IsDeleted == 0);
+            if (record == null) return NotFound(new { message = "Document not found." });
+
+            var currentExtension = Path.GetExtension(record.FilePath);
+            if (!string.Equals(currentExtension, ".xlsx", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(currentExtension, ".xls", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(new { message = "Only Excel documents can be replaced through the spreadsheet editor." });
+
+            var enterpriseId = await _db.Department
+                .Where(d => d.DepartmenId == record.DepartmentId && d.Isactive == true)
+                .Select(d => (long?)d.EnterpriseId).FirstOrDefaultAsync();
+            if (!enterpriseId.HasValue) return Forbid();
+            var blocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
+            if (blocked != null) return blocked;
+
+            byte[] workbookBytes;
+            using (var buffer = new MemoryStream())
+            {
+                await file.CopyToAsync(buffer);
+                workbookBytes = buffer.ToArray();
+            }
+
+            // XLSX is an OOXML ZIP package. Check its required workbook parts before replacing anything.
+            try
+            {
+                using (var stream = new MemoryStream(workbookBytes, false))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Read, false))
+                {
+                    if (archive.GetEntry("[Content_Types].xml") == null ||
+                        archive.GetEntry("xl/workbook.xml") == null)
+                        return BadRequest(new { message = "The uploaded file is not a valid XLSX workbook." });
+                }
+            }
+            catch (InvalidDataException ex)
+            {
+                _logger.LogWarning(ex, "Rejected invalid XLSX upload for document {FileContentId}.", fileContentId);
+                return BadRequest(new { message = "The uploaded file is not a valid readable XLSX workbook." });
+            }
+
+            var oldStorageKey = record.StorageKey;
+            var newStorageKey = "enterprise-" + enterpriseId.Value + "/department-" +
+                record.DepartmentId + "/" + Guid.NewGuid().ToString("N") + ".xlsx";
+            var oldFilePath = record.FilePath;
+            try
+            {
+                using (var uploadStream = new MemoryStream(workbookBytes, false))
+                    await _storage.UploadAsync(uploadStream, newStorageKey,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+
+                record.StorageKey = newStorageKey;
+                record.FilePath = Path.ChangeExtension(record.FilePath, ".xlsx");
+                record.FileContentData = null;
+                record.FileSize = workbookBytes.LongLength.ToString();
+                record.FilePageCount = null;
+                await _db.SaveChangesAsync();
+            }
+            catch (Exception ex)
+            {
+                record.FilePath = oldFilePath;
+                record.StorageKey = oldStorageKey;
+                try { await _storage.DeleteAsync(newStorageKey); } catch { /* retain original document */ }
+                _logger.LogError(ex, "Failed to replace Excel document {FileContentId}.", fileContentId);
+                return StatusCode(500, new { message = "The edited workbook could not be saved. The existing document was retained." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(oldStorageKey) &&
+                !string.Equals(oldStorageKey, newStorageKey, StringComparison.Ordinal))
+            {
+                try { await _storage.DeleteAsync(oldStorageKey); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Old Excel blob cleanup failed for document {FileContentId}.", fileContentId); }
+            }
+
+            _documentIndexQueue.Enqueue(fileContentId);
+            return Ok(new
+            {
+                Success = true,
+                FileContentID = record.FileContentID,
+                FileTitle = record.FileTitle,
+                FileSize = record.FileSize,
+                Message = "The existing Excel document was replaced successfully."
+            });
         }
 
         [HttpDelete]
