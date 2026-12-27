@@ -259,7 +259,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 if (login == null) return NotFound();
                 return Ok(new {
                     login.LoginAccountID, login.Username, login.EmailAddress,
-                    login.MobileNumber, login.IsActive, login.IsSpecialUser, login.IsSuperAdmin, login.CreatedDate
+                    login.DisplayName, login.MobileNumber, login.IsActive, login.IsSpecialUser, login.IsSuperAdmin, login.CreatedDate
                 });
             }
             catch (Exception ex)
