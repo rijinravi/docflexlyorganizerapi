@@ -777,6 +777,109 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             });
         }
 
+        [HttpPost]
+        [Route("FileContent/Move")]
+        public async Task<IActionResult> Move([FromBody] MoveFilesRequest model)
+        {
+            if (model?.FileContentIds == null || !model.FileContentIds.Any() || model.TargetDepartmentId <= 0)
+                return BadRequest(new { message = "Select at least one document and a destination department." });
+
+            var fileIds = model.FileContentIds.Where(id => id > 0).Distinct().ToList();
+            if (fileIds.Count == 0 || fileIds.Count > 200)
+                return BadRequest(new { message = "Select between 1 and 200 valid documents." });
+
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+
+            var account = await _db.loginAccount.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.LoginAccountID == userId.Value && x.IsActive == true);
+            if (account == null || account.IsSuperAdmin == true || account.IsSpecialUser == true)
+                return Forbid();
+
+            var target = await (from department in _db.Department
+                                join enterprise in _db.EnterPrise on department.EnterpriseId equals enterprise.EnterPriseID
+                                where department.DepartmenId == model.TargetDepartmentId
+                                      && department.Isactive == true && enterprise.IsActive == 1
+                                select new { department.DepartmenId, department.EnterpriseId, department.DepartmentName })
+                               .FirstOrDefaultAsync();
+            if (target == null) return BadRequest(new { message = "The destination department is unavailable." });
+
+            var enterpriseLinkExists = await _db.LoginAccountEnterPrise.AnyAsync(x =>
+                x.LoginAccountID == userId.Value && x.EnterPriseID == target.EnterpriseId && x.IsActive == true);
+            if (!enterpriseLinkExists) return Forbid();
+
+            // Only the primary subscriber (the email on the enterprise subscription)
+            // may move documents across departments. Team membership alone is not enough.
+            var ownerEmail = await _db.CustomerSubscriptions.AsNoTracking()
+                .Where(x => x.EnterpriseId == target.EnterpriseId &&
+                    (x.Status == "Active" || x.Status == "GracePeriod" || x.Status == "Expired"))
+                .OrderByDescending(x => x.PeriodEndUtc)
+                .ThenByDescending(x => x.Id)
+                .Select(x => x.Email)
+                .FirstOrDefaultAsync();
+            var accountEmail = (account.EmailAddress ?? account.Username ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(ownerEmail) ||
+                !(string.Equals(ownerEmail.Trim(), accountEmail, StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(ownerEmail.Trim(), (account.Username ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase)))
+                return StatusCode(403, new { message = "Only the primary enterprise subscriber can move documents between departments." });
+
+            var writeBlocked = SubscriptionWriteBlocked(await GetActiveSubscription(target.EnterpriseId));
+            if (writeBlocked != null) return writeBlocked;
+
+            var files = await _db.FileContent
+                .Where(x => fileIds.Contains(x.FileContentID) && x.IsDeleted == 0)
+                .ToListAsync();
+            if (files.Count != fileIds.Count)
+                return NotFound(new { message = "One or more selected documents could not be found." });
+
+            var sourceDepartmentIds = files.Where(x => x.DepartmentId.HasValue)
+                .Select(x => x.DepartmentId.Value).Distinct().ToList();
+            var sourceDepartments = await _db.Department.AsNoTracking()
+                .Where(x => sourceDepartmentIds.Contains(x.DepartmenId) && x.Isactive == true)
+                .Select(x => new { x.DepartmenId, x.EnterpriseId })
+                .ToListAsync();
+
+            if (sourceDepartments.Count != sourceDepartmentIds.Count ||
+                sourceDepartments.Any(x => x.EnterpriseId != target.EnterpriseId) ||
+                files.Any(x => !x.DepartmentId.HasValue))
+                return BadRequest(new { message = "Documents can only be moved between active departments in the same enterprise." });
+
+            if (files.All(x => x.DepartmentId == target.DepartmenId))
+                return Ok(new { success = true, movedCount = 0, message = "All selected documents are already in that department." });
+
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                using (var transaction = await _db.Database.BeginTransactionAsync())
+                {
+                    foreach (var file in files)
+                    {
+                        file.DepartmentId = target.DepartmenId;
+                    }
+
+                    // Keep the searchable text index aligned with the new department;
+                    // the file binary, ID, notes, annotations and storage key remain unchanged.
+                    var indexes = await _db.DocumentContentIndex
+                        .Where(x => fileIds.Contains(x.FileContentID))
+                        .ToListAsync();
+                    foreach (var index in indexes)
+                        index.DepartmentId = target.DepartmenId;
+
+                    await _db.SaveChangesAsync();
+                    await transaction.CommitAsync();
+                }
+            });
+
+            return Ok(new
+            {
+                success = true,
+                movedCount = files.Count,
+                targetDepartmentId = target.DepartmenId,
+                targetDepartmentName = target.DepartmentName,
+                message = files.Count + " document(s) moved successfully."
+            });
+        }
+
         [HttpDelete]
         [Route("FileContent/Delete")]
         public async Task<IActionResult> Delete([FromBody] DeleteFilesRequest model)
