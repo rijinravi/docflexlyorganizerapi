@@ -122,6 +122,9 @@ namespace EnterpriseContentOrganizerAPI.Service
                 loginaccount.Username = model.Username;
                 loginaccount.Password = _passwordHasher.HashPassword(loginaccount, model.Password);
                 loginaccount.EmailAddress = model.EmailAddress;
+                loginaccount.DisplayName = string.IsNullOrWhiteSpace(model.DisplayName)
+                    ? null
+                    : model.DisplayName.Trim();
                 loginaccount.MobileNumber = string.IsNullOrWhiteSpace(model.MobileNumber) ? null : model.MobileNumber.Trim();
                 loginaccount.IsActive = true;
                 loginaccount.IsSpecialUser = model.IsSpecialUser;
