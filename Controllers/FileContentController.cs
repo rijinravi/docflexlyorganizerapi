@@ -576,6 +576,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             model.CreatedBy = !string.IsNullOrWhiteSpace(account?.DisplayName)
                 ? account.DisplayName.Trim()
                 : account?.Username ?? "User";
+            model.CreatedByLoginAccountID = userId.Value;
 
             var result = await _fileService.AddFileContentNotes(model);
             return result ? Ok(result) : StatusCode(500, "Unable to save notes.");
@@ -589,7 +590,56 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (userId == null) return Unauthorized();
             if (!await CanAccessFile(userId.Value, fileContentId)) return Forbid();
 
-            return Ok(await _fileService.GetFileContentNotes(fileContentId));
+            var account = await _db.loginAccount
+                .Where(x => x.LoginAccountID == userId.Value)
+                .Select(x => new { x.IsSuperAdmin })
+                .FirstOrDefaultAsync();
+            var isAdministrator = account?.IsSuperAdmin == true;
+            var notes = await _fileService.GetFileContentNotes(fileContentId);
+            return Ok(notes.Select(note => new
+            {
+                note.FileContentNotesID,
+                note.FileContentID,
+                note.FileNotes,
+                note.CreatedBy,
+                note.CreateDate,
+                CanDelete = isAdministrator || note.CreatedByLoginAccountID == userId.Value
+            }));
+        }
+
+        [HttpDelete]
+        [Route("FileContent/DeleteNote/{noteId:long}")]
+        public async Task<IActionResult> DeleteNote(long noteId)
+        {
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+
+            var note = await _db.FileContentNotes
+                .FirstOrDefaultAsync(x => x.FileContentNotesID == noteId && !x.IsDeleted);
+            if (note == null) return NotFound(new { message = "Note not found." });
+            if (!await CanAccessFile(userId.Value, note.FileContentID)) return Forbid();
+
+            var account = await _db.loginAccount
+                .Where(x => x.LoginAccountID == userId.Value)
+                .Select(x => new { x.IsSuperAdmin })
+                .FirstOrDefaultAsync();
+            var isAdministrator = account?.IsSuperAdmin == true;
+            if (!isAdministrator && note.CreatedByLoginAccountID != userId.Value)
+                return Forbid();
+
+            var enterpriseId = await (from f in _db.FileContent
+                                      join d in _db.Department on f.DepartmentId equals d.DepartmenId
+                                      where f.FileContentID == note.FileContentID && f.IsDeleted == 0
+                                      select (long?)d.EnterpriseId).FirstOrDefaultAsync();
+            if (!enterpriseId.HasValue) return NotFound();
+            var writeBlocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
+            if (writeBlocked != null) return writeBlocked;
+
+            note.IsDeleted = true;
+            note.DeletedByLoginAccountID = userId.Value;
+            note.DeletedDate = DateTimeOffset.UtcNow;
+            await _db.SaveChangesAsync();
+            return Ok(new { success = true, noteId });
         }
 
         // Replaces the binary of an existing PDF only after the caller confirms in the UI.
