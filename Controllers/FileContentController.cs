@@ -777,6 +777,37 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             });
         }
 
+        [HttpGet]
+        [Route("FileContent/CanMove/{enterpriseId:long}")]
+        public async Task<IActionResult> CanMove(long enterpriseId)
+        {
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+
+            var account = await _db.loginAccount.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.LoginAccountID == userId.Value && x.IsActive == true);
+            if (account == null || account.IsSuperAdmin == true || account.IsSpecialUser == true)
+                return Ok(new { canMove = false });
+
+            var linked = await _db.LoginAccountEnterPrise.AnyAsync(x =>
+                x.LoginAccountID == userId.Value && x.EnterPriseID == enterpriseId && x.IsActive == true);
+            if (!linked) return Ok(new { canMove = false });
+
+            var ownerEmail = await _db.CustomerSubscriptions.AsNoTracking()
+                .Where(x => x.EnterpriseId == enterpriseId &&
+                    (x.Status == "Active" || x.Status == "GracePeriod" || x.Status == "Expired"))
+                .OrderByDescending(x => x.PeriodEndUtc)
+                .ThenByDescending(x => x.Id)
+                .Select(x => x.Email)
+                .FirstOrDefaultAsync();
+            var accountEmail = (account.EmailAddress ?? account.Username ?? string.Empty).Trim();
+            var canMove = !string.IsNullOrWhiteSpace(ownerEmail) &&
+                (string.Equals(ownerEmail.Trim(), accountEmail, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(ownerEmail.Trim(), (account.Username ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase));
+
+            return Ok(new { canMove });
+        }
+
         [HttpPost]
         [Route("FileContent/Move")]
         public async Task<IActionResult> Move([FromBody] MoveFilesRequest model)
