@@ -15,6 +15,14 @@ namespace EnterpriseContentOrganizerAPI.Models
 
         public string CreatedBy { get; set; }
 
+        public long? CreatedByLoginAccountID { get; set; }
+
+        public bool IsDeleted { get; set; }
+
+        public long? DeletedByLoginAccountID { get; set; }
+
+        public DateTimeOffset? DeletedDate { get; set; }
+
         public DateTimeOffset CreateDate { get; set; }
     }
 }
