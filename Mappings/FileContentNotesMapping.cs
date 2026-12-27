@@ -20,6 +20,8 @@ namespace EnterpriseContentOrganizerAPI.Mappings
 
             builder.Property(u => u.FileNotes);
 
+            builder.Property(u => u.CreatedBy).HasMaxLength(200);
+
             builder.Property(u => u.CreateDate);
 
             builder.HasOne<FileContent>()
