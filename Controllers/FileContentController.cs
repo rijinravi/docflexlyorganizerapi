@@ -567,6 +567,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             var writeBlocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
             if (writeBlocked != null) return writeBlocked;
 
+            // Resolve the author from the authenticated account; never trust a client-supplied name.
+            var account = await _db.loginAccount
+                .Where(x => x.LoginAccountID == userId.Value)
+                .Select(x => new { x.DisplayName, x.Username })
+                .FirstOrDefaultAsync();
+
+            model.CreatedBy = !string.IsNullOrWhiteSpace(account?.DisplayName)
+                ? account.DisplayName.Trim()
+                : account?.Username ?? "User";
+
             var result = await _fileService.AddFileContentNotes(model);
             return result ? Ok(result) : StatusCode(500, "Unable to save notes.");
         }
