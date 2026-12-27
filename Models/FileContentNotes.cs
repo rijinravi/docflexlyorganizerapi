@@ -13,6 +13,8 @@ namespace EnterpriseContentOrganizerAPI.Models
 
         public string FileNotes { get; set; }
 
+        public string CreatedBy { get; set; }
+
         public DateTimeOffset CreateDate { get; set; }
     }
 }
