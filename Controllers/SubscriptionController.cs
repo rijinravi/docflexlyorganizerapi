@@ -46,8 +46,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
         {
             var plans = new[] {
                 new PlanDefinition { code="STARTER5", name="Starter", storageGb=5, storageMb=0, amountPaise=99900L, currency="INR" },
-                new PlanDefinition { code="GROWTH10", name="Growth", storageGb=10, storageMb=0, amountPaise=149900L, currency="INR" },
-                new PlanDefinition { code="BUSINESS15", name="Business", storageGb=15, storageMb=0, amountPaise=199900L, currency="INR" }
+                new PlanDefinition { code="GROWTH10", name="Growth", storageGb=10, storageMb=0, amountPaise=199900L, currency="INR" },
+                new PlanDefinition { code="BUSINESS15", name="Business", storageGb=15, storageMb=0, amountPaise=299900L, currency="INR" }
             };
             if (!_environment.IsDevelopment()) return plans;
             return plans.Concat(new[] {
