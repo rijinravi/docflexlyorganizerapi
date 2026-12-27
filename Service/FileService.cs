@@ -373,6 +373,7 @@ namespace EnterpriseContentOrganizerAPI.Service
             try
             {
                 model.CreateDate = DateTimeOffset.Now;
+                model.IsDeleted = false;
 
                 _DbContext.FileContentNotes.Add(model);
 
@@ -389,7 +390,7 @@ namespace EnterpriseContentOrganizerAPI.Service
         public async Task<List<FileContentNotes>> GetFileContentNotes(long fileContentId)
         {
             return await _DbContext.FileContentNotes
-                .Where(x => x.FileContentID == fileContentId)
+                .Where(x => x.FileContentID == fileContentId && !x.IsDeleted)
                 .OrderByDescending(x => x.CreateDate)
                 .ToListAsync();
         }
