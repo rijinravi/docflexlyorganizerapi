@@ -21,6 +21,10 @@ namespace EnterpriseContentOrganizerAPI.Mappings
             builder.Property(u => u.FileNotes);
 
             builder.Property(u => u.CreatedBy).HasMaxLength(200);
+            builder.Property(u => u.CreatedByLoginAccountID);
+            builder.Property(u => u.IsDeleted).HasDefaultValue(false);
+            builder.Property(u => u.DeletedByLoginAccountID);
+            builder.Property(u => u.DeletedDate);
 
             builder.Property(u => u.CreateDate);
 
