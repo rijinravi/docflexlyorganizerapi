@@ -344,6 +344,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 IsDeleted = 0
             };
 
+            file.CurrentVersionCreatedBy = await GetActorDisplayName(userId.Value);
+            file.CurrentVersionCreatedUtc = DateTime.UtcNow;
+
             var savedFile = await _fileService.UploadFile(file);
             if (savedFile == null)
             {
