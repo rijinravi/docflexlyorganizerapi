@@ -808,31 +808,25 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (target == null || string.IsNullOrWhiteSpace(target.StorageKey))
                 return NotFound(new { message = "That document version is no longer available." });
 
-            // Restore switches the current pointer to an existing saved version. It does not
-            // archive the version being replaced or generate a new version number.
-            var oldCurrentKey = record.StorageKey;
-            var restoredKey = target.StorageKey;
-            record.StorageKey = restoredKey;
-            record.FilePath = target.FilePath;
-            record.FileSize = target.FileSize;
-            record.FilePageCount = target.FilePageCount;
-            record.FileContentData = null;
-            record.CurrentVersionNumber = target.VersionNumber;
-            record.CurrentVersionCreatedBy = target.CreatedBy;
-            record.CurrentVersionCreatedUtc = target.CreatedUtc;
-            _db.DocumentVersions.Remove(target);
-            await _db.SaveChangesAsync();
-
-            if (!string.IsNullOrWhiteSpace(oldCurrentKey) &&
-                !string.Equals(oldCurrentKey, restoredKey, StringComparison.Ordinal))
+            // A restore changes which saved version is current; it must not delete either
+            // the selected history entry or the version that was current before the restore.
+            // Archive the current document under its existing version number, then point the
+            // FileContent row at the selected history entry. Both database changes are atomic.
+            await using (var transaction = await _db.Database.BeginTransactionAsync())
             {
-                var stillReferenced = await _db.DocumentVersions.AnyAsync(x =>
-                    x.FileContentID == fileContentId && x.StorageKey == oldCurrentKey);
-                if (!stillReferenced)
-                {
-                    try { await _storage.DeleteAsync(oldCurrentKey); }
-                    catch (Exception ex) { _logger.LogWarning(ex, "Replaced current document blob cleanup failed for document {FileContentId}.", fileContentId); }
-                }
+                await ArchiveCurrentVersion(userId.Value, record, enterpriseId.Value);
+
+                record.StorageKey = target.StorageKey;
+                record.FilePath = target.FilePath;
+                record.FileSize = target.FileSize;
+                record.FilePageCount = target.FilePageCount;
+                record.FileContentData = null;
+                record.CurrentVersionNumber = target.VersionNumber;
+                record.CurrentVersionCreatedBy = target.CreatedBy;
+                record.CurrentVersionCreatedUtc = target.CreatedUtc;
+
+                await _db.SaveChangesAsync();
+                await transaction.CommitAsync();
             }
 
             await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
