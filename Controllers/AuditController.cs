@@ -29,7 +29,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
         public async Task<IActionResult> GetLogs([FromQuery] long enterpriseId,
             [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate,
             [FromQuery] string category, [FromQuery] string search,
-            [FromQuery] int page = 1, [FromQuery] int pageSize = 50)
+            [FromQuery] int page = 1, [FromQuery] int pageSize = 50,
+            [FromQuery] string sortBy = "occurredUtc", [FromQuery] string sortDirection = "desc")
         {
             var account = await CurrentAccount();
             if (account == null) return Unauthorized();
@@ -62,8 +63,17 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             }
 
             var total = await query.CountAsync();
-            var rows = await query.OrderByDescending(x => x.OccurredUtc)
-                .ThenByDescending(x => x.Id)
+            var descending = !string.Equals(sortDirection, "asc", StringComparison.OrdinalIgnoreCase);
+            IOrderedQueryable<AuditLog> ordered = (sortBy ?? "").ToLowerInvariant() switch
+            {
+                "user" => descending ? query.OrderByDescending(x => x.ActorName) : query.OrderBy(x => x.ActorName),
+                "category" => descending ? query.OrderByDescending(x => x.Category) : query.OrderBy(x => x.Category),
+                "action" => descending ? query.OrderByDescending(x => x.Action) : query.OrderBy(x => x.Action),
+                "item" => descending ? query.OrderByDescending(x => x.EntityName) : query.OrderBy(x => x.EntityName),
+                "details" => descending ? query.OrderByDescending(x => x.Details) : query.OrderBy(x => x.Details),
+                _ => descending ? query.OrderByDescending(x => x.OccurredUtc) : query.OrderBy(x => x.OccurredUtc)
+            };
+            var rows = await ordered.ThenByDescending(x => x.Id)
                 .Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(x => new {
                     x.Id, x.OccurredUtc, x.ActorName, x.Action, x.Category,
