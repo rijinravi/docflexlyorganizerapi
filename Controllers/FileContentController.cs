@@ -56,6 +56,35 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 .FirstOrDefaultAsync();
         }
 
+
+        private async Task LogAuditEvent(long userId, long? departmentId, long? documentId,
+            string action, string category, string entityType, string entityName, string details)
+        {
+            try
+            {
+                var scope = departmentId.HasValue
+                    ? await _db.Department.Where(x => x.DepartmenId == departmentId.Value)
+                        .Select(x => new { x.EnterpriseId }).FirstOrDefaultAsync()
+                    : null;
+                if (scope == null) return;
+                var actor = await _db.loginAccount.AsNoTracking()
+                    .Where(x => x.LoginAccountID == userId)
+                    .Select(x => new { x.DisplayName, x.Username }).FirstOrDefaultAsync();
+                _db.AuditLogs.Add(new AuditLog {
+                    EnterpriseId = scope.EnterpriseId, DepartmentId = departmentId, DocumentId = documentId,
+                    ActorLoginAccountId = userId, ActorName = actor?.DisplayName ?? actor?.Username,
+                    Action = action, Category = category, EntityType = entityType, EntityName = entityName,
+                    Details = details, OccurredUtc = DateTime.UtcNow
+                });
+                await _db.SaveChangesAsync();
+            }
+            catch (Exception ex)
+            {
+                // Audit failures must not interrupt a successful document operation.
+                _logger.LogError(ex, "Unable to write audit event {AuditAction}.", action);
+            }
+        }
+
         private Task<List<long>> GetAccessibleDepartmentIds(long userId)
         {
             return (
@@ -322,6 +351,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 return StatusCode(500, new { code = "upload_save_failed", message = "The document could not be saved. Please try again." });
             }
 
+            await LogAuditEvent(userId.Value, savedFile.DepartmentId, savedFile.FileContentID,
+                "Upload", "Document", "Document", savedFile.FileTitle, "Document uploaded to department.");
+
             // Queue only the database ID; never return the binary document to Angular.
             _documentIndexQueue.Enqueue(savedFile.FileContentID);
 
@@ -467,6 +499,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 return NotFound();
             }
 
+            await LogAuditEvent(userId.Value, file.DepartmentId, file.FileContentID,
+                "View", "Document", "Document", file.FileTitle, "Document opened for viewing.");
+
             return Ok(new
             {
                 FileContentID = file.FileContentID,
@@ -501,6 +536,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             else if (extension == ".xlsx") contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
             else if (extension == ".xls") contentType = "application/vnd.ms-excel";
             else if (extension == ".csv") contentType = "text/csv";
+
+            await LogAuditEvent(userId.Value, file.DepartmentId, file.FileContentID,
+                "Download", "Document", "Document", file.FileTitle, "Document downloaded.");
 
             return File(stream, contentType, file.FilePath, enableRangeProcessing: true);
         }
@@ -996,8 +1034,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 if (writeBlocked != null) return writeBlocked;
             }
 
+            var auditFiles = await _db.FileContent.AsNoTracking()
+                .Where(x => model.FileContentIds.Distinct().Contains(x.FileContentID))
+                .Select(x => new { x.FileContentID, x.DepartmentId, x.FileTitle }).ToListAsync();
+
             var result = await _fileService.DeleteFiles(model.FileContentIds);
             if (!result) return NotFound("No files found to delete.");
+
+            foreach (var item in auditFiles)
+                await LogAuditEvent(userId.Value, item.DepartmentId, item.FileContentID,
+                    "Delete", "Document", "Document", item.FileTitle, "Document deleted.");
 
             return Ok(new
             {
