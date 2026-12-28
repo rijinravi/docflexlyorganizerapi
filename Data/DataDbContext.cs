@@ -22,6 +22,7 @@ namespace EnterpriseContentOrganizerAPI.Data
         public DbSet<FileContent> FileContent { get; set; }
 
         public DbSet<FileContentNotes> FileContentNotes { get; set; }
+        public DbSet<DocumentVersion> DocumentVersions { get; set; }
 
         public DbSet<EnterPrise> EnterPrise { get; set; }
         public DbSet<Department> Department { get; set; }
@@ -48,6 +49,7 @@ namespace EnterpriseContentOrganizerAPI.Data
             modelBuilder.Entity<SubscriptionPlan>().ToTable("SubscriptionPlans").HasKey(x => x.Code);
             modelBuilder.ApplyConfiguration(new LoginAccountMapping());
             modelBuilder.ApplyConfiguration(new FileContentMapping());
+            modelBuilder.ApplyConfiguration(new DocumentVersionMapping());
             modelBuilder.ApplyConfiguration(new FileContentNotesMapping());
             modelBuilder.ApplyConfiguration(new EnterPriseMapping());
             modelBuilder.ApplyConfiguration(new DepartmentMapping());
