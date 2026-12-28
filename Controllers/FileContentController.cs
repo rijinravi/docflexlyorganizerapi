@@ -741,8 +741,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             return Ok(new[] { new {
                 VersionNumber = currentVersionNumber, IsCurrent = true,
                 IsOriginal = currentVersionNumber == 1, IsUpdated = currentVersionNumber > 1,
-                CanDelete = false, current.FilePath, current.FileSize, current.FilePageCount,
-                CreatedBy = current.CurrentVersionCreatedBy, CreatedUtc = current.CurrentVersionCreatedUtc ?? current.CreatedDate, CanRestore = false
+                CanDelete = currentVersionNumber > 1, current.FilePath, current.FileSize, current.FilePageCount,
+                CreatedBy = current.CurrentVersionCreatedBy, CreatedUtc = current.CurrentVersionCreatedUtc ?? current.CreatedDate, CanRestore = !string.IsNullOrWhiteSpace(current.StorageKey)
             }}.Concat(history).OrderByDescending(x => x.VersionNumber));
         }
 
