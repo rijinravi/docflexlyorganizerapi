@@ -750,6 +750,48 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             }}.Concat(history).OrderByDescending(x => x.VersionNumber));
         }
 
+        [HttpGet]
+        [Route("FileContent/VersionHistory/Download/{fileContentId:long}/{versionNumber:int}")]
+        public async Task<IActionResult> DownloadVersion(long fileContentId, int versionNumber)
+        {
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+            if (!await CanAccessFile(userId.Value, fileContentId)) return Forbid();
+
+            var current = await _db.FileContent.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.FileContentID == fileContentId && x.IsDeleted == 0);
+            if (current == null) return NotFound();
+
+            Stream stream;
+            string filePath;
+            string storageKey;
+            if (versionNumber == (current.CurrentVersionNumber < 1 ? 1 : current.CurrentVersionNumber))
+            {
+                filePath = current.FilePath;
+                storageKey = current.StorageKey;
+                stream = !string.IsNullOrWhiteSpace(storageKey)
+                    ? await _storage.OpenReadAsync(storageKey)
+                    : (Stream)new MemoryStream(current.FileContentData ?? Array.Empty<byte>(), false);
+            }
+            else
+            {
+                var version = await _db.DocumentVersions.AsNoTracking().FirstOrDefaultAsync(x =>
+                    x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
+                if (version == null || string.IsNullOrWhiteSpace(version.StorageKey))
+                    return NotFound(new { message = "That document version is no longer available." });
+                filePath = version.FilePath;
+                stream = await _storage.OpenReadAsync(version.StorageKey);
+            }
+
+            var contentType = "application/octet-stream";
+            var extension = Path.GetExtension(filePath)?.ToLowerInvariant();
+            if (extension == ".pdf") contentType = "application/pdf";
+            else if (extension == ".xlsx") contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            else if (extension == ".xls") contentType = "application/vnd.ms-excel";
+
+            return File(stream, contentType, Path.GetFileName(filePath), enableRangeProcessing: true);
+        }
+
         [HttpPost]
         [Route("FileContent/RestoreVersion/{fileContentId:long}/{versionNumber:int}")]
         public async Task<IActionResult> RestoreVersion(long fileContentId, int versionNumber)
