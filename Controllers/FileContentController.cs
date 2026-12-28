@@ -842,10 +842,10 @@ namespace EnterpriseContentOrganizerAPI.Controllers
 
             await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
                 "VersionRestore", "Document", "Document", record.FileTitle,
-                "Restored existing version " + versionNumber + ". No additional history entry was created.");
+                "Restored version " + versionNumber + " as new current version " + record.CurrentVersionNumber + ". Previous and selected versions were retained in history.");
             _documentIndexQueue.Enqueue(fileContentId);
             return Ok(new { Success = true, CurrentVersionNumber = record.CurrentVersionNumber,
-                Message = "Document version restored successfully. No additional history entry was created." });
+                Message = "Document version restored successfully. The selected version and previous current version were retained in history." });
         }
 
         [HttpDelete]
