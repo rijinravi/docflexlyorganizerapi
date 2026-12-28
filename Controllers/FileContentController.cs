@@ -847,6 +847,59 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 Message = "Document version restored successfully. No additional history entry was created." });
         }
 
+        [HttpDelete]
+        [Route("FileContent/VersionHistory/{fileContentId:long}/{versionNumber:int}")]
+        public async Task<IActionResult> DeleteVersion(long fileContentId, int versionNumber)
+        {
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+            if (!await CanAccessFile(userId.Value, fileContentId)) return Forbid();
+
+            var record = await _db.FileContent.FirstOrDefaultAsync(x =>
+                x.FileContentID == fileContentId && x.IsDeleted == 0);
+            if (record == null) return NotFound();
+
+            var enterpriseId = await _db.Department.Where(d =>
+                    d.DepartmenId == record.DepartmentId && d.Isactive == true)
+                .Select(d => (long?)d.EnterpriseId).FirstOrDefaultAsync();
+            if (!enterpriseId.HasValue) return Forbid();
+            var blocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
+            if (blocked != null) return blocked;
+
+            var currentVersionNumber = record.CurrentVersionNumber < 1 ? 1 : record.CurrentVersionNumber;
+            if (versionNumber == currentVersionNumber)
+                return BadRequest(new { message = "The current document version cannot be deleted." });
+
+            var version = await _db.DocumentVersions.FirstOrDefaultAsync(x =>
+                x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
+            if (version == null) return NotFound(new { message = "That saved version was not found." });
+
+            var storageKey = version.StorageKey;
+            _db.DocumentVersions.Remove(version);
+            await _db.SaveChangesAsync();
+
+            if (!string.IsNullOrWhiteSpace(storageKey))
+            {
+                var isCurrentBlob = string.Equals(record.StorageKey, storageKey, StringComparison.Ordinal);
+                var isReferencedByHistory = await _db.DocumentVersions.AnyAsync(x =>
+                    x.FileContentID == fileContentId && x.StorageKey == storageKey);
+                if (!isCurrentBlob && !isReferencedByHistory)
+                {
+                    try { await _storage.DeleteAsync(storageKey); }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Deleted version blob cleanup failed for document {FileContentId}, version {VersionNumber}.", fileContentId, versionNumber);
+                    }
+                }
+            }
+
+            await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
+                "VersionDelete", "Document", "Document", record.FileTitle,
+                "Deleted archived document version " + versionNumber + ".");
+            return Ok(new { Success = true, DeletedVersionNumber = versionNumber,
+                Message = "The saved document version was deleted." });
+        }
+
         // Replaces the binary of an existing PDF only after the caller confirms in the UI.
         // A new blob key is written first so a failed upload or DB update never destroys the current document.
         [HttpPost]
