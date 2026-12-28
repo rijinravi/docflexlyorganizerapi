@@ -1288,6 +1288,14 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 .Where(x => x.EnterPriseID == request.EnterpriseId)
                 .Select(x => x.EnterpriseName).FirstOrDefaultAsync()) +
                 " on DocFlexly. Set your password using this secure link (valid for 24 hours):\r\n" + activationLink;
+            _db.AuditLogs.Add(new AuditLog {
+                EnterpriseId = request.EnterpriseId, ActorLoginAccountId = context.account.LoginAccountID,
+                ActorName = context.account.DisplayName ?? context.account.Username,
+                Action = "Invite member", Category = "Team", EntityType = "Team member",
+                EntityName = account.DisplayName ?? account.Username, Details = "Team member invited and department access assigned.",
+                OccurredUtc = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync();
             var emailSent = await SendEmailAsync(email, "Your DocFlexly team invitation", body);
             return Ok(new
             {
@@ -1326,6 +1334,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             foreach (var row in existing) row.IsActive = ids.Contains(row.DepartmentID);
             foreach (var id in ids.Where(id => !existing.Any(x => x.DepartmentID == id)))
                 _db.LoginAccountDepartment.Add(new LoginAccountDepartment { LoginAccountID = memberId, DepartmentID = id, IsActive = true });
+            await _db.SaveChangesAsync();
+            var memberName = await _db.loginAccount.AsNoTracking().Where(x => x.LoginAccountID == memberId)
+                .Select(x => x.DisplayName ?? x.Username).FirstOrDefaultAsync();
+            _db.AuditLogs.Add(new AuditLog {
+                EnterpriseId = request.EnterpriseId, ActorLoginAccountId = context.account.LoginAccountID,
+                ActorName = context.account.DisplayName ?? context.account.Username,
+                Action = "Update access", Category = "Team", EntityType = "Team member",
+                EntityName = memberName, Details = "Team member department access updated.",
+                OccurredUtc = DateTime.UtcNow
+            });
             await _db.SaveChangesAsync();
             return Ok(new { message = "Department access updated." });
         }
@@ -1393,6 +1411,14 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                         foreach (var assignment in currentEnterpriseAssignments)
                             assignment.IsActive = false;
 
+                        _db.AuditLogs.Add(new AuditLog {
+                            EnterpriseId = enterpriseId, ActorLoginAccountId = context.account.LoginAccountID,
+                            ActorName = context.account.DisplayName ?? context.account.Username,
+                            Action = "Remove member", Category = "Team", EntityType = "Team member",
+                            EntityName = member.DisplayName ?? member.Username,
+                            Details = "Team member removed from enterprise; login account retained.",
+                            OccurredUtc = DateTime.UtcNow
+                        });
                         await _db.SaveChangesAsync();
                         await transaction.CommitAsync();
 
@@ -1435,6 +1461,14 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                     // Delete the principal account only after all account-link rows have been
                     // removed successfully. Both saves remain inside the same transaction.
                     _db.loginAccount.Remove(member);
+                    _db.AuditLogs.Add(new AuditLog {
+                        EnterpriseId = enterpriseId, ActorLoginAccountId = context.account.LoginAccountID,
+                        ActorName = context.account.DisplayName ?? context.account.Username,
+                        Action = "Remove member", Category = "Team", EntityType = "Team member",
+                        EntityName = member.DisplayName ?? member.Username,
+                        Details = "Team member and standalone account removed.",
+                        OccurredUtc = DateTime.UtcNow
+                    });
                     await _db.SaveChangesAsync();
                     await transaction.CommitAsync();
 
