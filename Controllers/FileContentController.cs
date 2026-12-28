@@ -762,6 +762,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 catch (Exception ex) { _logger.LogWarning(ex, "Old PDF blob cleanup failed for document {FileContentId}.", fileContentId); }
             }
 
+            await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
+                "Edit", "Document", "Document", record.FileTitle,
+                "PDF document edited and saved.");
             _documentIndexQueue.Enqueue(fileContentId);
             return Ok(new
             {
@@ -864,6 +867,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 catch (Exception ex) { _logger.LogWarning(ex, "Old Excel blob cleanup failed for document {FileContentId}.", fileContentId); }
             }
 
+            await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
+                "Edit", "Document", "Document", record.FileTitle,
+                "Excel document edited and saved.");
             _documentIndexQueue.Enqueue(fileContentId);
             return Ok(new
             {
