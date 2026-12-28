@@ -1,0 +1,4 @@
+IF COL_LENGTH('dbo.FileContent','CurrentVersionNumber') IS NULL ALTER TABLE dbo.FileContent ADD CurrentVersionNumber INT NOT NULL CONSTRAINT DF_FileContent_CurrentVersionNumber DEFAULT(1);
+GO
+IF OBJECT_ID('dbo.DocumentVersions','U') IS NULL BEGIN CREATE TABLE dbo.DocumentVersions(DocumentVersionID BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,FileContentID BIGINT NOT NULL,VersionNumber INT NOT NULL,StorageKey NVARCHAR(1024) NULL,FilePath NVARCHAR(1024) NULL,FileSize NVARCHAR(50) NULL,FilePageCount INT NULL,CreatedByLoginAccountID BIGINT NULL,CreatedBy NVARCHAR(256) NULL,CreatedUtc DATETIME2 NOT NULL CONSTRAINT DF_DocumentVersions_CreatedUtc DEFAULT(SYSUTCDATETIME()),CONSTRAINT FK_DocumentVersions_FileContent FOREIGN KEY(FileContentID) REFERENCES dbo.FileContent(FileContentID) ON DELETE CASCADE); CREATE UNIQUE INDEX UX_DocumentVersions_File_Version ON dbo.DocumentVersions(FileContentID,VersionNumber); END;
+GO
