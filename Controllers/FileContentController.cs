@@ -868,68 +868,78 @@ namespace EnterpriseContentOrganizerAPI.Controllers
 
             string storageKeyToCleanup = null;
             int? promotedVersionNumber = null;
+            var executionStrategy = _db.Database.CreateExecutionStrategy();
 
-            await using (var transaction = await _db.Database.BeginTransactionAsync())
+            if (versionNumber == currentVersionNumber)
             {
-                if (versionNumber == currentVersionNumber)
+                var promotion = await executionStrategy.ExecuteAsync(async () =>
                 {
-                    // Deleting the active updated copy promotes the newest remaining saved copy.
-                    // The original is the fallback and remains protected from deletion.
-                    var replacement = await _db.DocumentVersions
+                    await using var transaction = await _db.Database.BeginTransactionAsync();
+                    var replacementVersion = await _db.DocumentVersions
                         .Where(x => x.FileContentID == fileContentId)
                         .OrderByDescending(x => x.VersionNumber)
                         .FirstOrDefaultAsync();
-                    if (replacement == null)
-                        return BadRequest(new { message = "No saved version is available to replace the current document." });
-                    if (replacement.VersionNumber == 1 && currentVersionNumber == 1)
-                        return BadRequest(new { code = "original_version_protected", message = "The original document copy is protected and cannot be deleted." });
+                    if (replacementVersion == null)
+                        throw new InvalidOperationException("No saved version is available to replace the current document.");
 
-                    storageKeyToCleanup = record.StorageKey;
-                    record.StorageKey = replacement.StorageKey;
-                    record.FilePath = replacement.FilePath;
-                    record.FileSize = replacement.FileSize;
-                    record.FilePageCount = replacement.FilePageCount;
-                    record.CurrentVersionNumber = replacement.VersionNumber;
-                    record.CurrentVersionCreatedBy = replacement.CreatedBy;
-                    record.CurrentVersionCreatedUtc = replacement.CreatedUtc;
-                    promotedVersionNumber = replacement.VersionNumber;
-                    _db.DocumentVersions.Remove(replacement);
+                    var previousStorageKey = record.StorageKey;
+                    record.StorageKey = replacementVersion.StorageKey;
+                    record.FilePath = replacementVersion.FilePath;
+                    record.FileSize = replacementVersion.FileSize;
+                    record.FilePageCount = replacementVersion.FilePageCount;
+                    record.CurrentVersionNumber = replacementVersion.VersionNumber;
+                    record.CurrentVersionCreatedBy = replacementVersion.CreatedBy;
+                    record.CurrentVersionCreatedUtc = replacementVersion.CreatedUtc;
+                    var promoted = replacementVersion.VersionNumber;
+
+                    _db.DocumentVersions.Remove(replacementVersion);
                     await _db.SaveChangesAsync();
                     await transaction.CommitAsync();
 
-                    if (!string.IsNullOrWhiteSpace(storageKeyToCleanup) &&
-                        !string.Equals(storageKeyToCleanup, record.StorageKey, StringComparison.Ordinal))
+                    return new { PreviousStorageKey = previousStorageKey, PromotedVersionNumber = promoted };
+                });
+
+                storageKeyToCleanup = promotion.PreviousStorageKey;
+                promotedVersionNumber = promotion.PromotedVersionNumber;
+
+                if (!string.IsNullOrWhiteSpace(storageKeyToCleanup) &&
+                    !string.Equals(storageKeyToCleanup, record.StorageKey, StringComparison.Ordinal))
+                {
+                    var stillReferenced = await _db.DocumentVersions.AnyAsync(x =>
+                        x.FileContentID == fileContentId && x.StorageKey == storageKeyToCleanup);
+                    if (!stillReferenced)
                     {
-                        var stillReferenced = await _db.DocumentVersions.AnyAsync(x =>
-                            x.FileContentID == fileContentId && x.StorageKey == storageKeyToCleanup);
-                        if (!stillReferenced)
+                        try { await _storage.DeleteAsync(storageKeyToCleanup); }
+                        catch (Exception ex)
                         {
-                            try { await _storage.DeleteAsync(storageKeyToCleanup); }
-                            catch (Exception ex)
-                            {
-                                _logger.LogWarning(ex, "Replaced current version blob cleanup failed for document {FileContentId}.", fileContentId);
-                            }
+                            _logger.LogWarning(ex, "Replaced current version blob cleanup failed for document {FileContentId}.", fileContentId);
                         }
                     }
-
-                    _documentIndexQueue.Enqueue(fileContentId);
-                    await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
-                        "VersionDelete", "Document", "Document", record.FileTitle,
-                        "Deleted current updated version " + versionNumber + " and promoted saved version " + promotedVersionNumber + ".");
-                    return Ok(new { Success = true, DeletedVersionNumber = versionNumber,
-                        PromotedVersionNumber = promotedVersionNumber,
-                        Message = "The current version was deleted and the newest remaining saved version is now current." });
                 }
 
+                _documentIndexQueue.Enqueue(fileContentId);
+                await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
+                    "VersionDelete", "Document", "Document", record.FileTitle,
+                    "Deleted current updated version " + versionNumber + " and promoted saved version " + promotedVersionNumber + ".");
+                return Ok(new { Success = true, DeletedVersionNumber = versionNumber,
+                    PromotedVersionNumber = promotedVersionNumber,
+                    Message = "The current version was deleted and the newest remaining saved version is now current." });
+            }
+
+            storageKeyToCleanup = await executionStrategy.ExecuteAsync(async () =>
+            {
+                await using var transaction = await _db.Database.BeginTransactionAsync();
                 var version = await _db.DocumentVersions.FirstOrDefaultAsync(x =>
                     x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
-                if (version == null) return NotFound(new { message = "That saved version was not found." });
+                if (version == null)
+                    throw new KeyNotFoundException("That saved version was not found.");
 
-                storageKeyToCleanup = version.StorageKey;
+                var key = version.StorageKey;
                 _db.DocumentVersions.Remove(version);
                 await _db.SaveChangesAsync();
                 await transaction.CommitAsync();
-            }
+                return key;
+            });
 
             if (!string.IsNullOrWhiteSpace(storageKeyToCleanup))
             {
