@@ -704,7 +704,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             _db.DocumentVersions.Add(new DocumentVersion {
                 FileContentID = record.FileContentID, VersionNumber = version, StorageKey = key,
                 FilePath = record.FilePath, FileSize = record.FileSize, FilePageCount = record.FilePageCount,
-                CreatedByLoginAccountID = userId, CreatedBy = await GetActorDisplayName(userId), CreatedUtc = DateTime.UtcNow
+                CreatedByLoginAccountID = userId, CreatedBy = record.CurrentVersionCreatedBy ?? await GetActorDisplayName(userId), CreatedUtc = record.CurrentVersionCreatedUtc ?? record.CreatedDate
             });
             await _db.SaveChangesAsync();
 
@@ -743,7 +743,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             return Ok(new[] { new {
                 VersionNumber = current.CurrentVersionNumber < 1 ? 1 : current.CurrentVersionNumber,
                 IsCurrent = true, current.FilePath, current.FileSize, current.FilePageCount,
-                CreatedBy = (string)null, CreatedUtc = current.CreatedDate, CanRestore = false
+                CreatedBy = current.CurrentVersionCreatedBy, CreatedUtc = current.CurrentVersionCreatedUtc ?? current.CreatedDate, CanRestore = false
             }}.Concat(history).OrderByDescending(x => x.VersionNumber));
         }
 
@@ -771,6 +771,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             record.FilePageCount = target.FilePageCount;
             record.FileContentData = null;
             record.CurrentVersionNumber = nextVersion;
+            record.CurrentVersionCreatedBy = await GetActorDisplayName(userId.Value);
+            record.CurrentVersionCreatedUtc = DateTime.UtcNow;
             await _db.SaveChangesAsync();
             await CleanupVersionBlobs(cleanup);
             await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID, "VersionRestore", "Document", "Document", record.FileTitle, "Restored document version " + versionNumber + " as version " + nextVersion + ".");
@@ -846,6 +848,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 record.FileSize = pdfBytes.LongLength.ToString();
                 record.FilePageCount = null;
                 record.CurrentVersionNumber = Math.Max(1, record.CurrentVersionNumber) + 1;
+                record.CurrentVersionCreatedBy = await GetActorDisplayName(userId.Value);
+                record.CurrentVersionCreatedUtc = DateTime.UtcNow;
                 await _db.SaveChangesAsync();
             }
             catch (Exception ex)
