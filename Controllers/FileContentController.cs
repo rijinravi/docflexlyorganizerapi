@@ -863,27 +863,82 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (blocked != null) return blocked;
 
             var currentVersionNumber = record.CurrentVersionNumber < 1 ? 1 : record.CurrentVersionNumber;
-            if (versionNumber == currentVersionNumber)
-                return BadRequest(new { message = "The current document version cannot be deleted." });
             if (versionNumber == 1)
                 return BadRequest(new { code = "original_version_protected", message = "The original document copy is protected and cannot be deleted." });
 
-            var version = await _db.DocumentVersions.FirstOrDefaultAsync(x =>
-                x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
-            if (version == null) return NotFound(new { message = "That saved version was not found." });
+            string storageKeyToCleanup = null;
+            int? promotedVersionNumber = null;
 
-            var storageKey = version.StorageKey;
-            _db.DocumentVersions.Remove(version);
-            await _db.SaveChangesAsync();
-
-            if (!string.IsNullOrWhiteSpace(storageKey))
+            await using (var transaction = await _db.Database.BeginTransactionAsync())
             {
-                var isCurrentBlob = string.Equals(record.StorageKey, storageKey, StringComparison.Ordinal);
+                if (versionNumber == currentVersionNumber)
+                {
+                    // Deleting the active updated copy promotes the newest remaining saved copy.
+                    // The original is the fallback and remains protected from deletion.
+                    var replacement = await _db.DocumentVersions
+                        .Where(x => x.FileContentID == fileContentId)
+                        .OrderByDescending(x => x.VersionNumber)
+                        .FirstOrDefaultAsync();
+                    if (replacement == null)
+                        return BadRequest(new { message = "No saved version is available to replace the current document." });
+                    if (replacement.VersionNumber == 1 && currentVersionNumber == 1)
+                        return BadRequest(new { code = "original_version_protected", message = "The original document copy is protected and cannot be deleted." });
+
+                    storageKeyToCleanup = record.StorageKey;
+                    record.StorageKey = replacement.StorageKey;
+                    record.FilePath = replacement.FilePath;
+                    record.FileSize = replacement.FileSize;
+                    record.FilePageCount = replacement.FilePageCount;
+                    record.CurrentVersionNumber = replacement.VersionNumber;
+                    record.CurrentVersionCreatedBy = replacement.CreatedBy;
+                    record.CurrentVersionCreatedUtc = replacement.CreatedUtc;
+                    promotedVersionNumber = replacement.VersionNumber;
+                    _db.DocumentVersions.Remove(replacement);
+                    await _db.SaveChangesAsync();
+                    await transaction.CommitAsync();
+
+                    if (!string.IsNullOrWhiteSpace(storageKeyToCleanup) &&
+                        !string.Equals(storageKeyToCleanup, record.StorageKey, StringComparison.Ordinal))
+                    {
+                        var stillReferenced = await _db.DocumentVersions.AnyAsync(x =>
+                            x.FileContentID == fileContentId && x.StorageKey == storageKeyToCleanup);
+                        if (!stillReferenced)
+                        {
+                            try { await _storage.DeleteAsync(storageKeyToCleanup); }
+                            catch (Exception ex)
+                            {
+                                _logger.LogWarning(ex, "Replaced current version blob cleanup failed for document {FileContentId}.", fileContentId);
+                            }
+                        }
+                    }
+
+                    _documentIndexQueue.Enqueue(fileContentId);
+                    await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
+                        "VersionDelete", "Document", "Document", record.FileTitle,
+                        "Deleted current updated version " + versionNumber + " and promoted saved version " + promotedVersionNumber + ".");
+                    return Ok(new { Success = true, DeletedVersionNumber = versionNumber,
+                        PromotedVersionNumber = promotedVersionNumber,
+                        Message = "The current version was deleted and the newest remaining saved version is now current." });
+                }
+
+                var version = await _db.DocumentVersions.FirstOrDefaultAsync(x =>
+                    x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
+                if (version == null) return NotFound(new { message = "That saved version was not found." });
+
+                storageKeyToCleanup = version.StorageKey;
+                _db.DocumentVersions.Remove(version);
+                await _db.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+
+            if (!string.IsNullOrWhiteSpace(storageKeyToCleanup))
+            {
+                var isCurrentBlob = string.Equals(record.StorageKey, storageKeyToCleanup, StringComparison.Ordinal);
                 var isReferencedByHistory = await _db.DocumentVersions.AnyAsync(x =>
-                    x.FileContentID == fileContentId && x.StorageKey == storageKey);
+                    x.FileContentID == fileContentId && x.StorageKey == storageKeyToCleanup);
                 if (!isCurrentBlob && !isReferencedByHistory)
                 {
-                    try { await _storage.DeleteAsync(storageKey); }
+                    try { await _storage.DeleteAsync(storageKeyToCleanup); }
                     catch (Exception ex)
                     {
                         _logger.LogWarning(ex, "Deleted version blob cleanup failed for document {FileContentId}, version {VersionNumber}.", fileContentId, versionNumber);
