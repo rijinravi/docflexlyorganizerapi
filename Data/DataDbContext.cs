@@ -44,6 +44,7 @@ namespace EnterpriseContentOrganizerAPI.Data
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
+            modelBuilder.Entity<SubscriptionPlan>().ToTable("SubscriptionPlans").HasKey(x => x.Code);
             modelBuilder.ApplyConfiguration(new LoginAccountMapping());
             modelBuilder.ApplyConfiguration(new FileContentMapping());
             modelBuilder.ApplyConfiguration(new FileContentNotesMapping());
