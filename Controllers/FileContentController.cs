@@ -690,7 +690,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 .Select(x => x.DisplayName ?? x.Username).FirstOrDefaultAsync();
         }
 
-        // Archive the pre-change current document. Keep four archived versions plus the live current version.
+        // Archive the pre-change current document. Version retention is user-managed; never prune automatically.
         private async Task<List<string>> ArchiveCurrentVersion(long userId, FileContent record, long enterpriseId)
         {
             var key = record.StorageKey;
@@ -711,15 +711,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             });
             await _db.SaveChangesAsync();
 
-            var expired = await _db.DocumentVersions.Where(x => x.FileContentID == record.FileContentID)
-                .OrderByDescending(x => x.VersionNumber).Skip(4).ToListAsync();
-            var removedKeys = expired.Where(x => !string.IsNullOrWhiteSpace(x.StorageKey)).Select(x => x.StorageKey).Distinct().ToList();
-            _db.DocumentVersions.RemoveRange(expired);
-            await _db.SaveChangesAsync();
-            var referenced = await _db.DocumentVersions.Where(x => removedKeys.Contains(x.StorageKey))
-                .Select(x => x.StorageKey).ToListAsync();
-            if (!string.IsNullOrWhiteSpace(record.StorageKey)) referenced.Add(record.StorageKey);
-            return removedKeys.Where(x => !referenced.Contains(x)).Distinct().ToList();
+            return new List<string>();
         }
 
         private async Task CleanupVersionBlobs(IEnumerable<string> keys)
@@ -740,12 +732,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (current == null) return NotFound();
             var history = await _db.DocumentVersions.AsNoTracking().Where(x => x.FileContentID == fileContentId)
                 .OrderByDescending(x => x.VersionNumber).Select(x => new {
-                    VersionNumber = x.VersionNumber, IsCurrent = false, x.FilePath, x.FileSize,
+                    VersionNumber = x.VersionNumber, IsCurrent = false,
+                    IsOriginal = x.VersionNumber == 1, IsUpdated = x.VersionNumber > 1,
+                    CanDelete = x.VersionNumber > 1, x.FilePath, x.FileSize,
                     x.FilePageCount, x.CreatedBy, x.CreatedUtc, CanRestore = !string.IsNullOrWhiteSpace(x.StorageKey)
                 }).ToListAsync();
+            var currentVersionNumber = current.CurrentVersionNumber < 1 ? 1 : current.CurrentVersionNumber;
             return Ok(new[] { new {
-                VersionNumber = current.CurrentVersionNumber < 1 ? 1 : current.CurrentVersionNumber,
-                IsCurrent = true, current.FilePath, current.FileSize, current.FilePageCount,
+                VersionNumber = currentVersionNumber, IsCurrent = true,
+                IsOriginal = currentVersionNumber == 1, IsUpdated = currentVersionNumber > 1,
+                CanDelete = false, current.FilePath, current.FileSize, current.FilePageCount,
                 CreatedBy = current.CurrentVersionCreatedBy, CreatedUtc = current.CurrentVersionCreatedUtc ?? current.CreatedDate, CanRestore = false
             }}.Concat(history).OrderByDescending(x => x.VersionNumber));
         }
@@ -869,6 +865,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             var currentVersionNumber = record.CurrentVersionNumber < 1 ? 1 : record.CurrentVersionNumber;
             if (versionNumber == currentVersionNumber)
                 return BadRequest(new { message = "The current document version cannot be deleted." });
+            if (versionNumber == 1)
+                return BadRequest(new { code = "original_version_protected", message = "The original document copy is protected and cannot be deleted." });
 
             var version = await _db.DocumentVersions.FirstOrDefaultAsync(x =>
                 x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
@@ -930,6 +928,10 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (!enterpriseId.HasValue) return Forbid();
             var blocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
             if (blocked != null) return blocked;
+
+            var archivedVersionCount = await _db.DocumentVersions.CountAsync(x => x.FileContentID == fileContentId);
+            if (archivedVersionCount + 1 >= 5)
+                return Conflict(new { code = "version_limit_reached", message = "This document already has 5 versions (the original copy plus 4 updates). Delete an older updated version from Version History before saving another edit. The original copy cannot be deleted." });
 
             // Validate the uploaded content before storing it. The size limit bounds memory use.
             byte[] pdfBytes;
@@ -1028,6 +1030,10 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (!enterpriseId.HasValue) return Forbid();
             var blocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
             if (blocked != null) return blocked;
+
+            var archivedVersionCount = await _db.DocumentVersions.CountAsync(x => x.FileContentID == fileContentId);
+            if (archivedVersionCount + 1 >= 5)
+                return Conflict(new { code = "version_limit_reached", message = "This document already has 5 versions (the original copy plus 4 updates). Delete an older updated version from Version History before saving another edit. The original copy cannot be deleted." });
 
             byte[] workbookBytes;
             using (var buffer = new MemoryStream())
