@@ -42,21 +42,26 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             IPasswordHasher<LoginAccount> hasher, ILogger<SubscriptionController> logger, IWebHostEnvironment environment)
         { _db = db; _config = config; _clients = clients; _hasher = hasher; _logger = logger; _environment = environment; }
 
-        private PlanDefinition[] Plans()
+        private async Task<PlanDefinition[]> Plans()
         {
-            var plans = new[] {
-                new PlanDefinition { code="STARTER5", name="Starter", storageGb=5, storageMb=0, amountPaise=99900L, currency="INR" },
-                new PlanDefinition { code="GROWTH10", name="Growth", storageGb=10, storageMb=0, amountPaise=199900L, currency="INR" },
-                new PlanDefinition { code="BUSINESS15", name="Business", storageGb=15, storageMb=0, amountPaise=299900L, currency="INR" }
-            };
-            if (!_environment.IsDevelopment()) return plans;
-            return plans.Concat(new[] {
-                new PlanDefinition { code="DEV10MB", name="Developer Test", storageGb=0, storageMb=10, amountPaise=100L, currency="INR" }
-            }).ToArray();
+            var query = _db.SubscriptionPlans.AsNoTracking().Where(x => x.IsActive);
+            if (!_environment.IsDevelopment())
+                query = query.Where(x => !x.IsDevelopmentOnly);
+
+            return await query.OrderBy(x => x.DisplayOrder).ThenBy(x => x.Name)
+                .Select(x => new PlanDefinition
+                {
+                    code = x.Code,
+                    name = x.Name,
+                    storageGb = x.StorageGb,
+                    storageMb = x.StorageMb,
+                    amountPaise = x.AmountPaise,
+                    currency = x.Currency
+                }).ToArrayAsync();
         }
 
         [AllowAnonymous, HttpGet("plans")]
-        public IActionResult GetPlans() => Ok(Plans());
+        public async Task<IActionResult> GetPlans() => Ok(await Plans());
 
         [AllowAnonymous, HttpPost("check-email")]
         public async Task<IActionResult> CheckEmail([FromBody] EmailRequest request)
@@ -108,10 +113,8 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (!emailVerified) return BadRequest(new { message = "Verify your email address before starting payment." });
             var exists = await _db.loginAccount.AnyAsync(x => x.EmailAddress.ToLower() == email || x.Username.ToLower() == email);
             if (exists) return Conflict(new { message = "This email is already registered." });
-            var plan = Plans().FirstOrDefault(x => x.code == request.PlanCode);
+            var plan = (await Plans()).FirstOrDefault(x => x.code == request.PlanCode);
             if (plan == null) return BadRequest(new { message = "Select a valid subscription plan." });
-            if (request.PlanCode == "DEV10MB" && !_environment.IsDevelopment())
-                return NotFound(new { message = "The requested subscription plan is not available." });
             var keyId = _config["Razorpay:KeyId"];
             var keySecret = _config["Razorpay:KeySecret"];
             if (string.IsNullOrWhiteSpace(keyId) || string.IsNullOrWhiteSpace(keySecret) || keyId.Contains("YOUR_"))
@@ -424,7 +427,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (!string.Equals(current.Email, account.EmailAddress, StringComparison.OrdinalIgnoreCase))
                 return Forbid();
             ApplyScheduledDowngradeIfDue(current);
-            var plan = Plans().FirstOrDefault(x => x.code == request.PlanCode);
+            var plan = (await Plans()).FirstOrDefault(x => x.code == request.PlanCode);
             if (plan == null) return BadRequest(new { message = "Select a valid plan." });
 
             // Downgrades are scheduled for the end of the already-paid period.
