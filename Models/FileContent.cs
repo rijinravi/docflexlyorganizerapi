@@ -4,7 +4,7 @@ namespace EnterpriseContentOrganizerAPI.Models
 {
  public class FileContent
  {
-  public long FileContentID { get; set; } public string FileTitle { get; set; } public byte[] FileContentData { get; set; } public string FilePath { get; set; } public string StorageKey { get; set; } public int? FilePageCount { get; set; } public int? FileStatus { get; set; } public long? IsDeleted { get; set; } public string FileSize { get; set; } public long? Createdby { get; set; } public DateTime CreatedDate { get; set; } public long? DepartmentId { get; set; } public int CurrentVersionNumber { get; set; } = 1;
+  public long FileContentID { get; set; } public string FileTitle { get; set; } public byte[] FileContentData { get; set; } public string FilePath { get; set; } public string StorageKey { get; set; } public int? FilePageCount { get; set; } public int? FileStatus { get; set; } public long? IsDeleted { get; set; } public string FileSize { get; set; } public long? Createdby { get; set; } public DateTime CreatedDate { get; set; } public long? DepartmentId { get; set; } public int CurrentVersionNumber { get; set; } = 1; public string CurrentVersionCreatedBy { get; set; } public DateTime? CurrentVersionCreatedUtc { get; set; }
   [NotMapped] public bool? ContentIndexingSucceeded { get; set; } [NotMapped] public string ContentIndexingMessage { get; set; }
  }
 }
