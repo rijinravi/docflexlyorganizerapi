@@ -764,23 +764,45 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (!enterpriseId.HasValue) return Forbid();
             var blocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
             if (blocked != null) return blocked;
-            var target = await _db.DocumentVersions.FirstOrDefaultAsync(x => x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
-            if (target == null || string.IsNullOrWhiteSpace(target.StorageKey)) return NotFound(new { message = "That document version is no longer available." });
-            var cleanup = await ArchiveCurrentVersion(userId.Value, record, enterpriseId.Value);
-            var nextVersion = Math.Max(1, record.CurrentVersionNumber) + 1;
-            record.StorageKey = target.StorageKey;
+
+            var target = await _db.DocumentVersions.FirstOrDefaultAsync(x =>
+                x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
+            if (target == null || string.IsNullOrWhiteSpace(target.StorageKey))
+                return NotFound(new { message = "That document version is no longer available." });
+
+            // Restore switches the current pointer to an existing saved version. It does not
+            // archive the version being replaced or generate a new version number.
+            var oldCurrentKey = record.StorageKey;
+            var restoredKey = target.StorageKey;
+            record.StorageKey = restoredKey;
             record.FilePath = target.FilePath;
             record.FileSize = target.FileSize;
             record.FilePageCount = target.FilePageCount;
             record.FileContentData = null;
-            record.CurrentVersionNumber = nextVersion;
-            record.CurrentVersionCreatedBy = await GetActorDisplayName(userId.Value);
-            record.CurrentVersionCreatedUtc = DateTime.UtcNow;
+            record.CurrentVersionNumber = target.VersionNumber;
+            record.CurrentVersionCreatedBy = target.CreatedBy;
+            record.CurrentVersionCreatedUtc = target.CreatedUtc;
+            _db.DocumentVersions.Remove(target);
             await _db.SaveChangesAsync();
-            await CleanupVersionBlobs(cleanup);
-            await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID, "VersionRestore", "Document", "Document", record.FileTitle, "Restored document version " + versionNumber + " as version " + nextVersion + ".");
+
+            if (!string.IsNullOrWhiteSpace(oldCurrentKey) &&
+                !string.Equals(oldCurrentKey, restoredKey, StringComparison.Ordinal))
+            {
+                var stillReferenced = await _db.DocumentVersions.AnyAsync(x =>
+                    x.FileContentID == fileContentId && x.StorageKey == oldCurrentKey);
+                if (!stillReferenced)
+                {
+                    try { await _storage.DeleteAsync(oldCurrentKey); }
+                    catch (Exception ex) { _logger.LogWarning(ex, "Replaced current document blob cleanup failed for document {FileContentId}.", fileContentId); }
+                }
+            }
+
+            await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
+                "VersionRestore", "Document", "Document", record.FileTitle,
+                "Restored existing version " + versionNumber + ". No additional history entry was created.");
             _documentIndexQueue.Enqueue(fileContentId);
-            return Ok(new { Success = true, CurrentVersionNumber = nextVersion, Message = "Document version restored successfully." });
+            return Ok(new { Success = true, CurrentVersionNumber = record.CurrentVersionNumber,
+                Message = "Document version restored successfully. No additional history entry was created." });
         }
 
         // Replaces the binary of an existing PDF only after the caller confirms in the UI.
