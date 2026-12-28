@@ -1,0 +1,4 @@
+using EnterpriseContentOrganizerAPI.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+namespace EnterpriseContentOrganizerAPI.Mappings { public class DocumentVersionMapping : IEntityTypeConfiguration<DocumentVersion> { public void Configure(EntityTypeBuilder<DocumentVersion> b) { b.ToTable("DocumentVersions"); b.HasKey(x=>x.DocumentVersionID); b.Property(x=>x.DocumentVersionID).ValueGeneratedOnAdd(); b.Property(x=>x.StorageKey).HasMaxLength(1024); b.Property(x=>x.FilePath).HasMaxLength(1024); b.Property(x=>x.FileSize).HasMaxLength(50); b.Property(x=>x.CreatedBy).HasMaxLength(256); b.HasIndex(x=>new{x.FileContentID,x.VersionNumber}).IsUnique(); } } }
