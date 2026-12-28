@@ -17,6 +17,7 @@ namespace EnterpriseContentOrganizerAPI.Data
 
         public DbSet<LoginAccount> loginAccount { get; set; }
        public DbSet<TeamViewAsAudit> TeamViewAsAudits { get; set; }
+        public DbSet<AuditLog> AuditLogs { get; set; }
 
         public DbSet<FileContent> FileContent { get; set; }
 
