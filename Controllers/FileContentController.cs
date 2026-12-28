@@ -680,6 +680,104 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             return Ok(new { success = true, noteId });
         }
 
+
+        private async Task<string> GetActorDisplayName(long userId)
+        {
+            return await _db.loginAccount.AsNoTracking().Where(x => x.LoginAccountID == userId)
+                .Select(x => x.DisplayName ?? x.Username).FirstOrDefaultAsync();
+        }
+
+        // Archive the pre-change current document. Keep four archived versions plus the live current version.
+        private async Task<List<string>> ArchiveCurrentVersion(long userId, FileContent record, long enterpriseId)
+        {
+            var key = record.StorageKey;
+            if (string.IsNullOrWhiteSpace(key) && record.FileContentData != null && record.FileContentData.Length > 0)
+            {
+                key = "enterprise-" + enterpriseId + "/department-" + record.DepartmentId + "/" + Guid.NewGuid().ToString("N") + Path.GetExtension(record.FilePath);
+                using (var stream = new MemoryStream(record.FileContentData, false))
+                    await _storage.UploadAsync(stream, key, "application/octet-stream");
+            }
+            if (string.IsNullOrWhiteSpace(key))
+                throw new InvalidOperationException("The current document binary is unavailable, so a restorable version cannot be created.");
+
+            var version = record.CurrentVersionNumber < 1 ? 1 : record.CurrentVersionNumber;
+            _db.DocumentVersions.Add(new DocumentVersion {
+                FileContentID = record.FileContentID, VersionNumber = version, StorageKey = key,
+                FilePath = record.FilePath, FileSize = record.FileSize, FilePageCount = record.FilePageCount,
+                CreatedByLoginAccountID = userId, CreatedBy = await GetActorDisplayName(userId), CreatedUtc = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync();
+
+            var expired = await _db.DocumentVersions.Where(x => x.FileContentID == record.FileContentID)
+                .OrderByDescending(x => x.VersionNumber).Skip(4).ToListAsync();
+            var removedKeys = expired.Where(x => !string.IsNullOrWhiteSpace(x.StorageKey)).Select(x => x.StorageKey).Distinct().ToList();
+            _db.DocumentVersions.RemoveRange(expired);
+            await _db.SaveChangesAsync();
+            var referenced = await _db.DocumentVersions.Where(x => removedKeys.Contains(x.StorageKey))
+                .Select(x => x.StorageKey).ToListAsync();
+            if (!string.IsNullOrWhiteSpace(record.StorageKey)) referenced.Add(record.StorageKey);
+            return removedKeys.Where(x => !referenced.Contains(x)).Distinct().ToList();
+        }
+
+        private async Task CleanupVersionBlobs(IEnumerable<string> keys)
+        {
+            foreach (var key in keys ?? Enumerable.Empty<string>())
+                try { await _storage.DeleteAsync(key); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Document version blob cleanup failed for {StorageKey}.", key); }
+        }
+
+        [HttpGet]
+        [Route("FileContent/VersionHistory/{fileContentId:long}")]
+        public async Task<IActionResult> VersionHistory(long fileContentId)
+        {
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+            if (!await CanAccessFile(userId.Value, fileContentId)) return Forbid();
+            var current = await _db.FileContent.AsNoTracking().FirstOrDefaultAsync(x => x.FileContentID == fileContentId && x.IsDeleted == 0);
+            if (current == null) return NotFound();
+            var history = await _db.DocumentVersions.AsNoTracking().Where(x => x.FileContentID == fileContentId)
+                .OrderByDescending(x => x.VersionNumber).Select(x => new {
+                    VersionNumber = x.VersionNumber, IsCurrent = false, x.FilePath, x.FileSize,
+                    x.FilePageCount, x.CreatedBy, x.CreatedUtc, CanRestore = !string.IsNullOrWhiteSpace(x.StorageKey)
+                }).ToListAsync();
+            return Ok(new[] { new {
+                VersionNumber = current.CurrentVersionNumber < 1 ? 1 : current.CurrentVersionNumber,
+                IsCurrent = true, current.FilePath, current.FileSize, current.FilePageCount,
+                CreatedBy = (string)null, CreatedUtc = current.CreatedDate, CanRestore = false
+            }}.Concat(history).OrderByDescending(x => x.VersionNumber));
+        }
+
+        [HttpPost]
+        [Route("FileContent/RestoreVersion/{fileContentId:long}/{versionNumber:int}")]
+        public async Task<IActionResult> RestoreVersion(long fileContentId, int versionNumber)
+        {
+            var userId = await GetCurrentLoginAccountId();
+            if (userId == null) return Unauthorized();
+            if (!await CanAccessFile(userId.Value, fileContentId)) return Forbid();
+            var record = await _db.FileContent.FirstOrDefaultAsync(x => x.FileContentID == fileContentId && x.IsDeleted == 0);
+            if (record == null) return NotFound();
+            var enterpriseId = await _db.Department.Where(d => d.DepartmenId == record.DepartmentId && d.Isactive == true)
+                .Select(d => (long?)d.EnterpriseId).FirstOrDefaultAsync();
+            if (!enterpriseId.HasValue) return Forbid();
+            var blocked = SubscriptionWriteBlocked(await GetActiveSubscription(enterpriseId.Value));
+            if (blocked != null) return blocked;
+            var target = await _db.DocumentVersions.FirstOrDefaultAsync(x => x.FileContentID == fileContentId && x.VersionNumber == versionNumber);
+            if (target == null || string.IsNullOrWhiteSpace(target.StorageKey)) return NotFound(new { message = "That document version is no longer available." });
+            var cleanup = await ArchiveCurrentVersion(userId.Value, record, enterpriseId.Value);
+            var nextVersion = Math.Max(1, record.CurrentVersionNumber) + 1;
+            record.StorageKey = target.StorageKey;
+            record.FilePath = target.FilePath;
+            record.FileSize = target.FileSize;
+            record.FilePageCount = target.FilePageCount;
+            record.FileContentData = null;
+            record.CurrentVersionNumber = nextVersion;
+            await _db.SaveChangesAsync();
+            await CleanupVersionBlobs(cleanup);
+            await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID, "VersionRestore", "Document", "Document", record.FileTitle, "Restored document version " + versionNumber + " as version " + nextVersion + ".");
+            _documentIndexQueue.Enqueue(fileContentId);
+            return Ok(new { Success = true, CurrentVersionNumber = nextVersion, Message = "Document version restored successfully." });
+        }
+
         // Replaces the binary of an existing PDF only after the caller confirms in the UI.
         // A new blob key is written first so a failed upload or DB update never destroys the current document.
         [HttpPost]
@@ -734,18 +832,20 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 return BadRequest(new { message = "The edited file is not a valid readable PDF." });
             }
 
-            var oldStorageKey = record.StorageKey;
             var newStorageKey = "enterprise-" + enterpriseId.Value + "/department-" +
                 record.DepartmentId + "/" + Guid.NewGuid().ToString("N") + ".pdf";
+            List<string> cleanupKeys;
             try
             {
                 using (var uploadStream = new MemoryStream(pdfBytes, false))
                     await _storage.UploadAsync(uploadStream, newStorageKey, "application/pdf");
 
+                cleanupKeys = await ArchiveCurrentVersion(userId.Value, record, enterpriseId.Value);
                 record.StorageKey = newStorageKey;
                 record.FileContentData = null;
                 record.FileSize = pdfBytes.LongLength.ToString();
                 record.FilePageCount = null;
+                record.CurrentVersionNumber = Math.Max(1, record.CurrentVersionNumber) + 1;
                 await _db.SaveChangesAsync();
             }
             catch (Exception ex)
@@ -755,12 +855,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 return StatusCode(500, new { message = "The edited PDF could not be saved. The existing document was retained." });
             }
 
-            // The database now points at the replacement. Remove the old blob only after commit.
-            if (!string.IsNullOrWhiteSpace(oldStorageKey) && !string.Equals(oldStorageKey, newStorageKey, StringComparison.Ordinal))
-            {
-                try { await _storage.DeleteAsync(oldStorageKey); }
-                catch (Exception ex) { _logger.LogWarning(ex, "Old PDF blob cleanup failed for document {FileContentId}.", fileContentId); }
-            }
+            await CleanupVersionBlobs(cleanupKeys);
 
             await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
                 "Edit", "Document", "Document", record.FileTitle,
@@ -834,21 +929,24 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 return BadRequest(new { message = "The uploaded file is not a valid readable XLSX workbook." });
             }
 
-            var oldStorageKey = record.StorageKey;
             var newStorageKey = "enterprise-" + enterpriseId.Value + "/department-" +
                 record.DepartmentId + "/" + Guid.NewGuid().ToString("N") + ".xlsx";
             var oldFilePath = record.FilePath;
+            var oldStorageKey = record.StorageKey;
+            List<string> cleanupKeys;
             try
             {
                 using (var uploadStream = new MemoryStream(workbookBytes, false))
                     await _storage.UploadAsync(uploadStream, newStorageKey,
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 
+                cleanupKeys = await ArchiveCurrentVersion(userId.Value, record, enterpriseId.Value);
                 record.StorageKey = newStorageKey;
                 record.FilePath = Path.ChangeExtension(record.FilePath, ".xlsx");
                 record.FileContentData = null;
                 record.FileSize = workbookBytes.LongLength.ToString();
                 record.FilePageCount = null;
+                record.CurrentVersionNumber = Math.Max(1, record.CurrentVersionNumber) + 1;
                 await _db.SaveChangesAsync();
             }
             catch (Exception ex)
@@ -860,12 +958,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 return StatusCode(500, new { message = "The edited workbook could not be saved. The existing document was retained." });
             }
 
-            if (!string.IsNullOrWhiteSpace(oldStorageKey) &&
-                !string.Equals(oldStorageKey, newStorageKey, StringComparison.Ordinal))
-            {
-                try { await _storage.DeleteAsync(oldStorageKey); }
-                catch (Exception ex) { _logger.LogWarning(ex, "Old Excel blob cleanup failed for document {FileContentId}.", fileContentId); }
-            }
+            await CleanupVersionBlobs(cleanupKeys);
 
             await LogAuditEvent(userId.Value, record.DepartmentId, record.FileContentID,
                 "Edit", "Document", "Document", record.FileTitle,
