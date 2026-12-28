@@ -177,6 +177,13 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                                 existingLink.IsActive = true;
                             }
 
+                            _db.AuditLogs.Add(new AuditLog {
+                                EnterpriseId = input.EnterpriseId, DepartmentId = department.DepartmenId,
+                                ActorLoginAccountId = account.LoginAccountID, ActorName = account.DisplayName ?? account.Username,
+                                Action = "Create", Category = "Department", EntityType = "Department",
+                                EntityName = name, Details = "Department created.",
+                                OccurredUtc = DateTime.UtcNow
+                            });
                             await _db.SaveChangesAsync();
 
                             await transaction.CommitAsync();
@@ -424,6 +431,14 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                                 throw new InvalidOperationException("The department no longer exists.");
 
                             _db.Department.Remove(source);
+                            _db.AuditLogs.Add(new AuditLog {
+                                EnterpriseId = department.EnterpriseId, DepartmentId = departmentId,
+                                ActorLoginAccountId = account.LoginAccountID,
+                                ActorName = account.DisplayName ?? account.Username,
+                                Action = "Delete", Category = "Department", EntityType = "Department",
+                                EntityName = department.DepartmentName, Details = "Department deleted.",
+                                OccurredUtc = DateTime.UtcNow
+                            });
                             await _db.SaveChangesAsync();
                             await transaction.CommitAsync();
                         }
@@ -482,9 +497,17 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 && x.DepartmentName.Trim().ToLower() == normalized);
             if (duplicate) return Conflict(new { message = "A department with this name already exists in this enterprise." });
 
+            var previousName = department.DepartmentName;
             department.DepartmentName = name;
             department.DepartmentColor = color;
             department.Isactive = input.IsVisible;
+            _db.AuditLogs.Add(new AuditLog {
+                EnterpriseId = department.EnterpriseId, DepartmentId = departmentId,
+                ActorLoginAccountId = account.LoginAccountID, ActorName = account.DisplayName ?? account.Username,
+                Action = "Modify", Category = "Department", EntityType = "Department",
+                EntityName = name, Details = "Department settings updated. Previous name: " + previousName,
+                OccurredUtc = DateTime.UtcNow
+            });
             await _db.SaveChangesAsync();
             return Ok(new { message = "Department settings updated successfully." });
         }
@@ -509,6 +532,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (assignment == null) _db.LoginAccountDepartment.Add(new LoginAccountDepartment { LoginAccountID = input.UserId, DepartmentID = departmentId, IsActive = true });
             else assignment.IsActive = true;
             await _db.SaveChangesAsync();
+            var targetUser = await _db.loginAccount.AsNoTracking().Where(x => x.LoginAccountID == input.UserId)
+                .Select(x => x.DisplayName ?? x.Username).FirstOrDefaultAsync();
+            _db.AuditLogs.Add(new AuditLog {
+                EnterpriseId = department.EnterpriseId, DepartmentId = departmentId,
+                ActorLoginAccountId = account.LoginAccountID, ActorName = account.DisplayName ?? account.Username,
+                Action = "Add member", Category = "Team", EntityType = "Team member",
+                EntityName = targetUser, Details = "Member assigned to department " + department.DepartmentName + ".",
+                OccurredUtc = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync();
             return Ok(new { message = "User linked to department." });
         }
 
@@ -525,6 +558,16 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             var assignment = await _db.LoginAccountDepartment.FirstOrDefaultAsync(x => x.DepartmentID == departmentId && x.LoginAccountID == userId);
             if (assignment == null) return NotFound();
             assignment.IsActive = false;
+            await _db.SaveChangesAsync();
+            var targetUser = await _db.loginAccount.AsNoTracking().Where(x => x.LoginAccountID == userId)
+                .Select(x => x.DisplayName ?? x.Username).FirstOrDefaultAsync();
+            _db.AuditLogs.Add(new AuditLog {
+                EnterpriseId = department.EnterpriseId, DepartmentId = departmentId,
+                ActorLoginAccountId = account.LoginAccountID, ActorName = account.DisplayName ?? account.Username,
+                Action = "Remove member", Category = "Team", EntityType = "Team member",
+                EntityName = targetUser, Details = "Member removed from department " + department.DepartmentName + ".",
+                OccurredUtc = DateTime.UtcNow
+            });
             await _db.SaveChangesAsync();
             return Ok(new { message = "User unlinked from department." });
         }
