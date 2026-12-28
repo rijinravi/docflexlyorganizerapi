@@ -808,10 +808,21 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (target == null || string.IsNullOrWhiteSpace(target.StorageKey))
                 return NotFound(new { message = "That document version is no longer available." });
 
-            // A restore changes which saved version is current; it must not delete either
-            // the selected history entry or the version that was current before the restore.
-            // Archive the current document under its existing version number, then point the
-            // FileContent row at the selected history entry. Both database changes are atomic.
+            // Restore creates a new current snapshot from the selected saved copy.
+            // Keep the selected history row and archive the version that was current before
+            // the restore so no saved version is removed as a side effect.
+            var archivedVersionCount = await _db.DocumentVersions.CountAsync(x => x.FileContentID == fileContentId);
+            if (archivedVersionCount + 1 >= 5)
+                return Conflict(new { code = "version_limit_reached", message = "This document already has 5 versions (the original copy plus 4 updates). Delete an older updated version from Version History before restoring. The original copy cannot be deleted." });
+
+            var highestVersionNumber = await _db.DocumentVersions
+                .Where(x => x.FileContentID == fileContentId)
+                .Select(x => (int?)x.VersionNumber)
+                .MaxAsync() ?? 1;
+            var newCurrentVersionNumber = Math.Max(
+                Math.Max(1, record.CurrentVersionNumber),
+                highestVersionNumber) + 1;
+
             await using (var transaction = await _db.Database.BeginTransactionAsync())
             {
                 await ArchiveCurrentVersion(userId.Value, record, enterpriseId.Value);
@@ -821,9 +832,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 record.FileSize = target.FileSize;
                 record.FilePageCount = target.FilePageCount;
                 record.FileContentData = null;
-                record.CurrentVersionNumber = target.VersionNumber;
-                record.CurrentVersionCreatedBy = target.CreatedBy;
-                record.CurrentVersionCreatedUtc = target.CreatedUtc;
+                record.CurrentVersionNumber = newCurrentVersionNumber;
+                record.CurrentVersionCreatedBy = await GetActorDisplayName(userId.Value);
+                record.CurrentVersionCreatedUtc = DateTime.UtcNow;
 
                 await _db.SaveChangesAsync();
                 await transaction.CommitAsync();
