@@ -44,12 +44,13 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             pageSize = Math.Clamp(pageSize, 10, 100);
 
             var query = _db.AuditLogs.AsNoTracking().Where(x => x.EnterpriseId == enterpriseId);
-            if (fromDate.HasValue) query = query.Where(x => x.OccurredUtc >= fromDate.Value.Date);
-            if (toDate.HasValue)
-            {
-                var endExclusive = toDate.Value.Date.AddDays(1);
-                query = query.Where(x => x.OccurredUtc < endExclusive);
-            }
+            // The UI sends UTC instants for the selected browser-local calendar-day
+            // boundaries. Compare the full timestamps; truncating to .Date loses the
+            // timezone conversion and can include/exclude events on the wrong day.
+            if (fromDate.HasValue) query = query.Where(x => x.OccurredUtc >= fromDate.Value);
+            if (toDate.HasValue) query = query.Where(x => x.OccurredUtc < toDate.Value);
+            if (fromDate.HasValue && toDate.HasValue && fromDate.Value >= toDate.Value)
+                return BadRequest(new { message = "The end date must be on or after the start date." });
             if (!string.IsNullOrWhiteSpace(category))
                 query = query.Where(x => x.Category == category);
             if (!string.IsNullOrWhiteSpace(search))
