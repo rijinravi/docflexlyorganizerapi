@@ -971,7 +971,7 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 .Select(x => x.DepartmentId.Value).Distinct().ToList();
             var sourceDepartments = await _db.Department.AsNoTracking()
                 .Where(x => sourceDepartmentIds.Contains(x.DepartmenId) && x.Isactive == true)
-                .Select(x => new { x.DepartmenId, x.EnterpriseId })
+                .Select(x => new { x.DepartmenId, x.EnterpriseId, x.DepartmentName })
                 .ToListAsync();
 
             if (sourceDepartments.Count != sourceDepartmentIds.Count ||
@@ -1004,6 +1004,21 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                     await transaction.CommitAsync();
                 }
             });
+
+            var sourceDepartmentNames = sourceDepartments.ToDictionary(
+                x => x.DepartmenId, x => x.DepartmentName);
+            foreach (var item in files)
+            {
+                var sourceName = sourceDepartmentNames.TryGetValue(
+                    item.DepartmentId == target.DepartmenId
+                        ? sourceDepartmentIds.FirstOrDefault(id => id != target.DepartmenId)
+                        : item.DepartmentId.Value,
+                    out var originalName) ? originalName : "another department";
+
+                await LogAuditEvent(userId.Value, target.DepartmenId, item.FileContentID,
+                    "Move", "Document", "Document", item.FileTitle,
+                    "Document moved from " + sourceName + " to " + target.DepartmentName + ".");
+            }
 
             return Ok(new
             {
