@@ -1,6 +1,19 @@
 using System;
 namespace EnterpriseContentOrganizerAPI.Models
 {
+    public class SubscriptionPlan
+    {
+        public string Code { get; set; }
+        public string Name { get; set; }
+        public int StorageGb { get; set; }
+        public int StorageMb { get; set; }
+        public long AmountPaise { get; set; }
+        public string Currency { get; set; }
+        public bool IsActive { get; set; }
+        public bool IsDevelopmentOnly { get; set; }
+        public int DisplayOrder { get; set; }
+    }
+
     public class CustomerSubscription
     {
         public long Id { get; set; }
