@@ -32,6 +32,7 @@ namespace EnterpriseContentOrganizerAPI.Data
 
         public DbSet<DocumentContentIndex> DocumentContentIndex { get; set; }
         public DbSet<CustomerSubscription> CustomerSubscriptions { get; set; }
+        public DbSet<SubscriptionPlan> SubscriptionPlans { get; set; }
         public DbSet<SubscriptionPayment> SubscriptionPayments { get; set; }
         public DbSet<EnterpriseCreationRequest> EnterpriseCreationRequests { get; set; }
         public DbSet<DepartmentCreationRequest> DepartmentCreationRequests { get; set; }
