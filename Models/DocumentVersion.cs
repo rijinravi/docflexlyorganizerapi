@@ -1,0 +1,2 @@
+using System;
+namespace EnterpriseContentOrganizerAPI.Models { public class DocumentVersion { public long DocumentVersionID { get; set; } public long FileContentID { get; set; } public int VersionNumber { get; set; } public string StorageKey { get; set; } public string FilePath { get; set; } public string FileSize { get; set; } public int? FilePageCount { get; set; } public long? CreatedByLoginAccountID { get; set; } public string CreatedBy { get; set; } public DateTime CreatedUtc { get; set; } } }
