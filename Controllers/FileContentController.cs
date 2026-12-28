@@ -982,6 +982,9 @@ namespace EnterpriseContentOrganizerAPI.Controllers
             if (files.All(x => x.DepartmentId == target.DepartmenId))
                 return Ok(new { success = true, movedCount = 0, message = "All selected documents are already in that department." });
 
+            var originalDepartmentByFileId = files.ToDictionary(
+                x => x.FileContentID, x => x.DepartmentId.Value);
+
             var strategy = _db.Database.CreateExecutionStrategy();
             await strategy.ExecuteAsync(async () =>
             {
@@ -1009,11 +1012,10 @@ namespace EnterpriseContentOrganizerAPI.Controllers
                 x => x.DepartmenId, x => x.DepartmentName);
             foreach (var item in files)
             {
+                var sourceDepartmentId = originalDepartmentByFileId[item.FileContentID];
                 var sourceName = sourceDepartmentNames.TryGetValue(
-                    item.DepartmentId == target.DepartmenId
-                        ? sourceDepartmentIds.FirstOrDefault(id => id != target.DepartmenId)
-                        : item.DepartmentId.Value,
-                    out var originalName) ? originalName : "another department";
+                    sourceDepartmentId, out var originalName)
+                    ? originalName : "another department";
 
                 await LogAuditEvent(userId.Value, target.DepartmenId, item.FileContentID,
                     "Move", "Document", "Document", item.FileTitle,
